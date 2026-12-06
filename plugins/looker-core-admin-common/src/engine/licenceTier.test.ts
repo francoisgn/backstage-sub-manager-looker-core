@@ -1,6 +1,8 @@
 import {
   DEVELOPER_PERMISSIONS,
+  KNOWN_PERMISSIONS,
   STANDARD_PERMISSIONS,
+  VIEWER_PERMISSION,
   classifyLicenceTier,
   effectiveLicenceTier,
 } from './licenceTier';
@@ -161,5 +163,39 @@ describe('effectiveLicenceTier', () => {
         {},
       ),
     ).toBe('developer');
+  });
+});
+
+describe('unknown permissions', () => {
+  it('ignores names outside the documented list for the tier but reports them, sorted', () => {
+    expect(
+      classifyLicenceTier({
+        permissions: [
+          'access_data',
+          'future_permission',
+          'another_new_one',
+          'see_looks',
+        ],
+      }),
+    ).toEqual({
+      tier: 'viewer',
+      decidingPermissions: ['access_data'],
+      unknownPermissions: ['another_new_one', 'future_permission'],
+    });
+  });
+
+  it('knows every permission the classification lists, and the 75 of the documented table', () => {
+    for (const p of [
+      ...DEVELOPER_PERMISSIONS,
+      ...STANDARD_PERMISSIONS,
+      VIEWER_PERMISSION,
+    ]) {
+      expect(KNOWN_PERMISSIONS).toContain(p);
+    }
+    expect(new Set(KNOWN_PERMISSIONS).size).toBe(75);
+    expect(
+      classifyLicenceTier({ permissions: KNOWN_PERMISSIONS })
+        .unknownPermissions,
+    ).toEqual([]);
   });
 });

@@ -33,6 +33,90 @@ export const STANDARD_PERMISSIONS: readonly string[] = [
 /** The permission that makes a Viewer when none of the above is held. @public */
 export const VIEWER_PERMISSION = 'access_data';
 
+/**
+ * Every permission of the permissions table of the same page (75 rows, read 2026-12-06), in the page's order. A name
+ * outside it is ignored by the classification and reported as unknown (a newer Looker release, or a typo).
+ *
+ * @public
+ */
+export const KNOWN_PERMISSIONS: readonly string[] = [
+  'access_data',
+  'see_lookml_dashboards',
+  'see_looks',
+  'see_user_dashboards',
+  'explore',
+  'create_table_calculations',
+  'create_custom_fields',
+  'can_create_forecast',
+  'can_override_vis_config',
+  'save_content',
+  'save_dashboards',
+  'save_looks',
+  'create_public_looks',
+  'download_with_limit',
+  'download_without_limit',
+  'schedule_look_emails',
+  'schedule_external_look_emails',
+  'create_alerts',
+  'follow_alerts',
+  'send_to_s3',
+  'send_to_sftp',
+  'send_outgoing_webhook',
+  'send_to_integration',
+  'schedule_without_limit',
+  'see_sql',
+  'see_lookml',
+  'develop',
+  'deploy',
+  'support_access_toggle',
+  'manage_project_models',
+  'use_global_connections',
+  'manage_project_connections_restricted',
+  'manage_project_connections',
+  'see_ci',
+  'manage_ci',
+  'use_sql_runner',
+  'certify_content',
+  'clear_cache_refresh',
+  'see_drill_overlay',
+  'manage_schedules',
+  'manage_spaces',
+  'manage_homepage',
+  'manage_models',
+  'create_prefetches',
+  'login_special_email',
+  'embed_browse_spaces',
+  'embed_save_shared_space',
+  'manage_embed_settings',
+  'manage_themes',
+  'manage_internal_themes',
+  'manage_privatelabel',
+  'see_alerts',
+  'see_queries',
+  'see_logs',
+  'see_users',
+  'sudo',
+  'manage_groups',
+  'manage_roles',
+  'manage_user_attributes',
+  'see_schedules',
+  'see_pdts',
+  'see_datagroups',
+  'update_datagroups',
+  'see_system_activity',
+  'see_admin',
+  'mobile_app_access',
+  'manage_modelsets_restricted',
+  'upload_data',
+  'create_self_service_from_table',
+  'gemini_in_looker',
+  'chat_with_agent',
+  'chat_with_explore',
+  'save_agents',
+  'publish_agent_externally',
+  'admin_agents',
+];
+
 /** @public */
 export type LicenceTierOrNone = LicenceTier | 'none';
 
@@ -41,7 +125,11 @@ export interface LicenceTierClassification {
   tier: LicenceTierOrNone;
   /** The permissions that decided the tier, sorted; empty for `none` and for the Admin role. */
   decidingPermissions: string[];
+  /** Held permissions absent from `KNOWN_PERMISSIONS`, sorted (diagnostics; they never change the tier). */
+  unknownPermissions: string[];
 }
+
+const KNOWN = new Set(KNOWN_PERMISSIONS);
 
 /**
  * Classifies a set of Looker permissions under the Looker licence (pure).
@@ -53,20 +141,21 @@ export function classifyLicenceTier(input: {
   isAdmin?: boolean;
 }): LicenceTierClassification {
   const held = new Set(input.permissions);
+  const unknownPermissions = [...held].filter(p => !KNOWN.has(p)).sort();
+  const result = (tier: LicenceTierOrNone, decidingPermissions: string[]) => ({
+    tier,
+    decidingPermissions,
+    unknownPermissions,
+  });
   const pick = (list: readonly string[]) =>
     list.filter(p => held.has(p)).sort();
   const developer = pick(DEVELOPER_PERMISSIONS);
-  if (input.isAdmin || developer.length > 0) {
-    return { tier: 'developer', decidingPermissions: developer };
-  }
+  if (input.isAdmin || developer.length > 0)
+    return result('developer', developer);
   const standard = pick(STANDARD_PERMISSIONS);
-  if (standard.length > 0) {
-    return { tier: 'standard', decidingPermissions: standard };
-  }
-  if (held.has(VIEWER_PERMISSION)) {
-    return { tier: 'viewer', decidingPermissions: [VIEWER_PERMISSION] };
-  }
-  return { tier: 'none', decidingPermissions: [] };
+  if (standard.length > 0) return result('standard', standard);
+  if (held.has(VIEWER_PERMISSION)) return result('viewer', [VIEWER_PERMISSION]);
+  return result('none', []);
 }
 
 /** A Looker role reduced to what the classification needs. @public */
