@@ -417,6 +417,25 @@ export function readLookerCoreAdminConfig(
     managedGroups.push(group);
   });
 
+  // Live writes need real providers: a simulated client would answer "done" while nothing changes in Cloud Identity
+  // (a revoked user would keep access), and a simulated directory reports every account active.
+  const cloudIdentity = c.providers?.cloudIdentity?.mode ?? 'simulated';
+  const directory = c.providers?.directory?.mode ?? 'simulated';
+  if (environments.some(e => !e.shadowMode)) {
+    if (cloudIdentity === 'simulated') {
+      issue(
+        'providers.cloudIdentity.mode',
+        'must be google when an environment has shadowMode off (live writes)',
+      );
+    }
+    if (directory === 'simulated' && options.production) {
+      issue(
+        'providers.directory.mode',
+        'must not be simulated in production when an environment has shadowMode off',
+      );
+    }
+  }
+
   if (issues.length > 0) return { configured: true, issues, warnings };
   return {
     configured: true,
@@ -444,9 +463,9 @@ export function readLookerCoreAdminConfig(
           c.schedule?.activityCron ?? LOOKER_CORE_ADMIN_DEFAULTS.activityCron,
       },
       providers: {
-        cloudIdentity: c.providers?.cloudIdentity?.mode ?? 'simulated',
+        cloudIdentity,
         lookerApi: c.providers?.lookerApi?.mode ?? 'simulated',
-        directory: c.providers?.directory?.mode ?? 'simulated',
+        directory,
       },
     },
   };

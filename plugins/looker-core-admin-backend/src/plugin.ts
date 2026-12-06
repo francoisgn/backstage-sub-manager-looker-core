@@ -87,6 +87,14 @@ export const lookerCoreAdminPlugin = createBackendPlugin({
           } environment(s), shadow mode ${cfg.shadowMode ? 'on' : 'off'}`,
         );
 
+        const problems = providerProblems(cfg, deps.gcpCore);
+        problems.forEach(p => logger.error(p));
+        if (problems.length > 0) {
+          throw new Error(
+            `Invalid ${LOOKER_CORE_ADMIN_CONFIG_ROOT} provider configuration (see the errors above)`,
+          );
+        }
+
         const knex = await deps.database.getClient();
         const store = new LookerStore(knex);
         let health: HealthStatus = 'ok';
@@ -182,6 +190,45 @@ function activityFor(
     if (!account) return 'unknown';
     return account.active ? 'active' : 'inactive';
   };
+}
+
+/**
+ * Start-time checks that need gcp-core's settings: live writes through gcp-core's Cloud Identity client must not hit
+ * its simulator, and a non-simulated directory provider must not silently read gcp-core's simulated directory.
+ * Each problem stops the start, naming the keys (never a value).
+ */
+export function providerProblems(
+  cfg: LookerCoreAdminConfig,
+  gcpCore: Pick<GcpCoreService, 'settings'>,
+): string[] {
+  const problems: string[] = [];
+  const live = cfg.environments.some(e => !e.shadowMode);
+  if (
+    live &&
+    cfg.providers.cloudIdentity === 'google' &&
+    gcpCore.settings.clientsMode === 'simulated'
+  ) {
+    problems.push(
+      `${LOOKER_CORE_ADMIN_CONFIG_ROOT}.providers.cloudIdentity.mode is google with shadowMode off, but gcpCore.clients.mode is simulated: no write would reach Cloud Identity`,
+    );
+  }
+  if (
+    cfg.providers.directory === 'catalog' &&
+    gcpCore.settings.directoryMode !== 'catalog'
+  ) {
+    problems.push(
+      `${LOOKER_CORE_ADMIN_CONFIG_ROOT}.providers.directory.mode is catalog, but gcpCore.directory.mode is ${gcpCore.settings.directoryMode}: set gcpCore.directory.mode to catalog`,
+    );
+  }
+  if (
+    cfg.providers.directory === 'gcp-core' &&
+    gcpCore.settings.directoryMode === 'simulated'
+  ) {
+    problems.push(
+      `${LOOKER_CORE_ADMIN_CONFIG_ROOT}.providers.directory.mode is gcp-core, but gcpCore.directory.mode is simulated: every real account would be unknown`,
+    );
+  }
+  return problems;
 }
 
 function errorName(e: unknown): string {

@@ -61,6 +61,11 @@ Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become 
 - **Stop and ask** for the e-mail domains whose accounts may receive a seat (`governance.allowedUserEmailDomains`,
   e.g. your company domains); leave it empty only if the directory alone should decide. A request for someone else
   goes to the approvers, even on a pre-approved group, unless the group manager or an admin files it.
+- Leaving shadow mode needs real providers, checked at start: `shadowMode: false` with
+  `providers.cloudIdentity.mode: simulated`, or with `google` while `gcpCore.clients.mode` is `simulated`, stops the
+  backend; so does `providers.directory.mode` `catalog` or `gcp-core` without the matching `gcpCore.directory.mode`,
+  and, in production, a `simulated` directory with live writes. Switch `providers.cloudIdentity.mode`,
+  `providers.directory.mode` and the `gcpCore` modes together, then `shadowMode`.
 
 ## Phase 3. IAM and Looker API access
 

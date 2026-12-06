@@ -6,7 +6,8 @@ import {
 } from '@backstage/backend-test-utils';
 import { catalogServiceMock } from '@backstage/plugin-catalog-node/testUtils';
 import request from 'supertest';
-import { lookerCoreAdminPlugin } from './plugin';
+import { lookerCoreAdminPlugin, providerProblems } from './plugin';
+import { readLookerCoreAdminConfig } from '@belayline/backstage-plugin-looker-core-admin-common';
 
 jest.setTimeout(60_000);
 const databases = TestDatabases.create({ ids: ['POSTGRES_16'] });
@@ -196,6 +197,101 @@ describe('lookerCoreAdminPlugin', () => {
           'UPSTREAM_UNAVAILABLE',
         ]);
       });
+    },
+  );
+
+  it('refuses to start live writes on gcp-core simulated clients, logging keys only', async () => {
+    const logger = mockServices.logger.mock();
+    const start = startTestBackend({
+      features: [
+        lookerCoreAdminPlugin,
+        logger.factory,
+        mockServices.rootConfig.factory({
+          data: {
+            lookerCoreAdmin: {
+              ...validSection,
+              shadowMode: false,
+              providers: {
+                cloudIdentity: { mode: 'google' },
+                directory: { mode: 'simulated' },
+              },
+            },
+          },
+        }),
+      ],
+    });
+    await expect(start).rejects.toThrow('provider configuration');
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('gcpCore.clients.mode is simulated'),
+    );
+  });
+});
+
+describe('providerProblems', () => {
+  const cfg = (extra: Record<string, unknown>) => {
+    const r = readLookerCoreAdminConfig(
+      { ...validSection, ...extra },
+      { production: false },
+    );
+    if (!r.configured || !r.config) throw new Error(JSON.stringify(r));
+    return r.config;
+  };
+  const settings = (clientsMode: string, directoryMode: string) =>
+    ({ settings: { clientsMode, directoryMode } } as any);
+
+  it.each([
+    // [extra config, gcp-core clients, gcp-core directory, expected key in the problem or none]
+    [
+      { shadowMode: false, providers: { cloudIdentity: { mode: 'google' } } },
+      'simulated',
+      'simulated',
+      'gcpCore.clients.mode',
+    ],
+    [
+      { shadowMode: false, providers: { cloudIdentity: { mode: 'google' } } },
+      'google',
+      'simulated',
+      undefined,
+    ],
+    [
+      { shadowMode: true, providers: { cloudIdentity: { mode: 'google' } } },
+      'simulated',
+      'simulated',
+      undefined,
+    ],
+    [
+      { providers: { directory: { mode: 'catalog' } } },
+      'simulated',
+      'http',
+      'set gcpCore.directory.mode to catalog',
+    ],
+    [
+      { providers: { directory: { mode: 'catalog' } } },
+      'simulated',
+      'catalog',
+      undefined,
+    ],
+    [
+      { providers: { directory: { mode: 'gcp-core' } } },
+      'simulated',
+      'simulated',
+      'every real account would be unknown',
+    ],
+    [
+      { providers: { directory: { mode: 'gcp-core' } } },
+      'simulated',
+      'http',
+      undefined,
+    ],
+  ] as const)(
+    '%j with gcp-core %s/%s -> %s',
+    (extra, clients, directory, expected) => {
+      const problems = providerProblems(
+        cfg(extra),
+        settings(clients, directory),
+      );
+      expect(problems).toHaveLength(expected === undefined ? 0 : 1);
+      expect(problems.join('\n')).toContain(expected ?? '');
     },
   );
 });

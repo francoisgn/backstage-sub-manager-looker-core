@@ -75,8 +75,8 @@ lookerCoreAdmin:
 
   providers:
     cloudIdentity:
-      mode: simulated                    # 'google' (through gcp-core) once IAM is granted
+      mode: simulated                    # 'google' (through gcp-core) once IAM is granted; shadowMode false requires it
     lookerApi:
       mode: simulated                    # 'live' once the API user exists
     directory:
-      mode: simulated                    # 'catalog' or 'gcp-core'
+      mode: simulated                    # 'catalog' or 'gcp-core' (gcpCore.directory.mode must match); required live in production
