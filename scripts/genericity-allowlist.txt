@@ -9,6 +9,7 @@ url-host  *  cloud.google.com  # Looker pricing page and Google Cloud documentat
 url-host  *  backstage.io  # Backstage official documentation
 url-host  *  docs.github.com  # GitHub official documentation
 url-host  *  yarnpkg.com  # Yarn official documentation
+url-host  *  www.postgresql.org  # PostgreSQL 16 official documentation (error codes, advisory locks)
 url-host  .coderabbit.yaml  docs.coderabbit.ai  # CodeRabbit configuration reference cited by its configuration file
 # GitHub: one entry per owner (the text is github.com/<owner>), so no adopter organisation slips in.
 url-host  *  github.com/francoisgn  # this project's upstream, its suite siblings and the Belayline harness
