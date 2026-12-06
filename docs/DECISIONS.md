@@ -30,11 +30,11 @@ table because `.harness/scripts/decisions-check.py` knows no `proposed` status.
 
 - 2026-12-06 · `spec.suite-alignment` · Follow SUITE.md where the spec differs: `shadowMode` (with `dryRun` as a
   deprecated alias), PostgreSQL 16 only, `simulated` provider modes, `looker_audit_log` with the suite columns,
-  adopter kit under `templates/`; [ADR 0003](adr/0003-spec-alignment-with-the-suite.md). Source: Agent proposal,
+  adopter kit under `templates/`; [ADR 0003](adr/0003-spec-alignment-with-the-suite.md), issue #29. Source: Agent proposal,
   2026-12-06. Status: proposed.
 - 2026-12-06 · `tiers.official` · Default tiers are the three official Looker (Google Cloud core) user types
   (`developer`, `standard`, `viewer`); `conversational_analytics` is an optional adopter tier mapped to a licence
-  tier, since it is not a Looker user type; [ADR 0002](adr/0002-looker-and-google-data-access.md). Source: Agent
+  tier, since it is not a Looker user type; [ADR 0002](adr/0002-looker-and-google-data-access.md), issue #30. Source: Agent
   proposal, 2026-12-06. Status: proposed.
 - 2026-12-06 · `mode.proxy` · `proxy` mode stays an option, refused at start until its lot ships; `native` first;
-  [ADR 0005](adr/0005-proxy-mode-external-control-plane.md). Source: Agent proposal, 2026-12-06. Status: proposed.
+  [ADR 0005](adr/0005-proxy-mode-external-control-plane.md), issue #34. Source: Agent proposal, 2026-12-06. Status: proposed.

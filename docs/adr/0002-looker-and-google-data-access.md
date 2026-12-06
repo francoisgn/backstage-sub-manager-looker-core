@@ -62,7 +62,7 @@ Facts:
   of the client, behind an interface with a simulator, until the open question below is closed.
 - Every client has a deterministic simulator selected by `providers.*.mode: simulated` (SUITE.md §5).
 
-## Open questions (tracked as `status: needs-decision` issues)
+## Open questions (tracked as `status: needs-decision` issues #31, #32, #33)
 
 1. The minimal Looker permission set of the API user: `see_users` and `see_system_activity` are documented; whether
    listing groups (`GET /groups`) and roles with their permission sets (`GET /roles`) needs more (for example

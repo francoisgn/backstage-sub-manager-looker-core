@@ -71,10 +71,10 @@ backstage-looker-core-admin/
 <!-- harness:begin progress -->
 | Lot | Scope | State | Issue / PR |
 |---|---|---|---|
-| LOT-001 | M1 Contracts and pure engines | ⚪ to do | — |
-| LOT-002 | M2 Backend core and simulators | ⚪ to do | — |
-| LOT-003 | M3 Lifecycle jobs and Scaffolder | ⚪ to do | — |
-| LOT-004 | M4 Frontend, catalog and release kit | ⚪ to do | — |
+| LOT-001 | M1 Contracts and pure engines | ⚪ to do | #1 (#5–#13) |
+| LOT-002 | M2 Backend core and simulators | ⚪ to do | #2 (#14–#19) |
+| LOT-003 | M3 Lifecycle jobs and Scaffolder | ⚪ to do | #3 (#20–#23) |
+| LOT-004 | M4 Frontend, catalog and release kit | ⚪ to do | #4 (#24–#28) |
 <!-- harness:end progress -->
 
 States: ⚪ to do · 🔵 in progress · 🟠 in review · 🔴 blocked · 🟢 shipped.
