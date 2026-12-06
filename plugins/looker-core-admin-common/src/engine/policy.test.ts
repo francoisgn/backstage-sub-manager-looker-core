@@ -6,6 +6,7 @@ function input(
 ): RequestDecisionInput {
   return {
     targetEmail: 'user-001@example.com',
+    requesterEmail: 'user-001@example.com',
     group: group(),
     tier: tier(),
     preApprovedDomains: [],
@@ -106,15 +107,54 @@ describe('decideRequest', () => {
     },
   );
 
-  it('routes approval to the default approvers and the group manager, without duplicates', () => {
-    const decision = decideRequest(
-      input({
-        defaultApprovers: ['approver@example.com', 'manager-alpha@example.com'],
-      }),
-    );
-    expect(decision).toEqual({
+  it('routes approval to the default approvers and, when the tier allows it, the group manager, without duplicates', () => {
+    expect(
+      decideRequest(
+        input({
+          tier: tier({ managerCanApprove: true }),
+          defaultApprovers: ['approver@example.com', 'Approver@Example.com'],
+        }),
+      ),
+    ).toEqual({
       outcome: 'pending_approval',
       approvers: ['approver@example.com', 'manager-alpha@example.com'],
+    });
+  });
+
+  it('leaves the group manager out when the tier does not allow manager approval', () => {
+    expect(
+      decideRequest(input({ tier: tier({ managerCanApprove: false }) })),
+    ).toEqual({
+      outcome: 'pending_approval',
+      approvers: ['approver@example.com'],
+    });
+  });
+
+  it('never lets the requester or the target approve the request', () => {
+    expect(
+      decideRequest(
+        input({
+          requesterEmail: 'Manager-Alpha@example.com',
+          targetEmail: 'approver@example.com',
+          tier: tier({ managerCanApprove: true }),
+        }),
+      ),
+    ).toEqual({ outcome: 'refuse', reason: 'NO_APPROVER' });
+    expect(
+      decideRequest(
+        input({
+          requesterEmail: 'manager-alpha@example.com',
+          targetEmail: 'manager-alpha@example.com',
+          tier: tier({ managerCanApprove: true }),
+          defaultApprovers: [
+            'approver@example.com',
+            'manager-alpha@example.com',
+          ],
+        }),
+      ),
+    ).toEqual({
+      outcome: 'pending_approval',
+      approvers: ['approver@example.com'],
     });
   });
 

@@ -37,7 +37,7 @@ export interface Config {
       name?: string;
       /** Google Cloud project that holds the instance (IAM drift check). */
       gcpProjectId?: string;
-      /** HTTPS base URL of the instance, without `/api`. Placeholder domains are refused in production. */
+      /** HTTPS origin of the instance (no path, query or credentials). Placeholder domains are refused in production. */
       lookerBaseUrl: string;
       /** Per-environment shadow mode; overrides the global value only towards more safety when the global is true. */
       shadowMode?: boolean;
@@ -70,8 +70,16 @@ export interface Config {
         monthlyUnitCost?: number;
         /** Optional global seat cap of the tier, across all managed groups. */
         globalSeatCap?: number;
-        /** Whether a grant of this tier needs a business approver (unless the group is pre-approved). */
+        /**
+         * Whether a grant of this tier needs an approver even when the group is pre-approved. Default: true for the
+         * Developer licence tier, false otherwise.
+         */
         requireApproval?: boolean;
+        /**
+         * Whether the group manager may approve requests of this tier, in addition to the default approvers.
+         * Default: false for the Developer licence tier, true otherwise. A requester never approves their own request.
+         */
+        managerCanApprove?: boolean;
         /** Notice-before-reclaim policy (spec §4.3). Absent: no inactivity reclamation for this tier. */
         inactivityPolicy?: {
           /** Days after provisioning during which a user is never warned. */
@@ -92,6 +100,8 @@ export interface Config {
       defaultApprovers?: string[];
       /** Domains whose requests are pre-approved for tiers that allow it. */
       preApprovedDomains?: string[];
+      /** Minimum length of a request justification (spec §4.1: mandatory). Default 1, at most 2000. */
+      minJustificationLength?: number;
       /** Role-scoped Google Groups managed by the plugin. */
       managedGroups?: Array<{
         env: string;

@@ -54,7 +54,8 @@ Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become 
 - Copy the `lookerCoreAdmin` section of `templates/app-config.example.yaml` into your app-config, keep
   `shadowMode: true` and `providers.*.mode: simulated` first, then switch each provider on as its access exists.
 - Secrets only through environment variables (`${LOOKER_API_CLIENT_ID}`, `${LOOKER_API_CLIENT_SECRET}`).
-- **Stop and ask** for unit costs (contract prices) and approvers.
+- **Stop and ask** for unit costs (contract prices), approvers, and whether group managers may approve each tier
+  (`managerCanApprove`; off by default for Developer seats). A requester never approves their own request.
 
 ## Phase 3. IAM and Looker API access
 

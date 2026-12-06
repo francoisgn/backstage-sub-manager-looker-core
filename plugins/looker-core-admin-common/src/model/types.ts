@@ -41,6 +41,8 @@ export interface TierPolicy {
   monthlyUnitCost?: number;
   globalSeatCap?: number;
   requireApproval: boolean;
+  /** Whether the group manager may approve requests of this tier (default: not for the Developer licence tier). */
+  managerCanApprove: boolean;
   inactivityPolicy?: InactivityPolicy;
 }
 

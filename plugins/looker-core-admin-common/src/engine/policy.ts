@@ -8,6 +8,8 @@ import type { ManagedGroup, TierPolicy } from '../model/types';
  */
 export interface RequestDecisionInput {
   targetEmail: string;
+  /** Who files the request; never one of its approvers. */
+  requesterEmail: string;
   group: ManagedGroup | undefined;
   tier: TierPolicy | undefined;
   preApprovedDomains: readonly string[];
@@ -39,7 +41,8 @@ export type RequestDecision =
 /**
  * Decides what happens to a grant request (pure). A request is auto-approved only when the group is pre-approved
  * (its own flag or its domain listed) AND its tier does not require approval; it is then provisioned if a seat is free
- * and queued otherwise. Every other request goes to the approvers: the default approvers plus the group manager.
+ * and queued otherwise. Every other request goes to the approvers: the default approvers, plus the group manager when
+ * the tier allows manager approval. Neither the requester nor the target is ever an approver (no self-approval).
  * There is no path that approves a request needing approval without an approver.
  *
  * @public
@@ -63,13 +66,17 @@ export function decideRequest(input: RequestDecisionInput): RequestDecision {
       ? { outcome: 'provision' }
       : { outcome: 'queue' };
   }
+  const excluded = new Set([target, normalizeEmail(input.requesterEmail)]);
   const approvers = [
     ...input.defaultApprovers,
-    ...(group.managerEmail ? [group.managerEmail] : []),
+    ...(tier.managerCanApprove && group.managerEmail
+      ? [group.managerEmail]
+      : []),
   ]
     .map(normalizeEmail)
     .filter(
-      (email, index, all) => email !== '' && all.indexOf(email) === index,
+      (email, index, all) =>
+        email !== '' && !excluded.has(email) && all.indexOf(email) === index,
     );
   if (approvers.length === 0)
     return { outcome: 'refuse', reason: 'NO_APPROVER' };

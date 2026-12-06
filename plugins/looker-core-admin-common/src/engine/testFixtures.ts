@@ -22,6 +22,7 @@ export function tier(overrides: Partial<TierPolicy> = {}): TierPolicy {
     displayName: 'Viewer',
     licenceTier: 'viewer',
     requireApproval: false,
+    managerCanApprove: true,
     ...overrides,
   };
 }

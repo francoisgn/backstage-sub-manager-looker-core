@@ -12,7 +12,7 @@ lookerCoreAdmin:
     - id: <env-id>                       # opaque id, lowercase, e.g. the name of your stage
       name: <environment display name>
       gcpProjectId: <gcp-project-id>     # project of the Looker (Google Cloud core) instance (IAM drift check)
-      lookerBaseUrl: https://<looker-instance-host>   # HTTPS; placeholder domains are refused in production
+      lookerBaseUrl: https://<looker-instance-host>   # HTTPS origin only (no path, query or credentials); placeholder domains are refused in production
       # shadowMode: true                 # per-environment override (can only add safety)
       lookerApi:                         # read-only API user (docs/iam-permissions.md), secrets from env vars
         clientId: ${LOOKER_API_CLIENT_ID}
@@ -25,7 +25,8 @@ lookerCoreAdmin:
       displayName: Looker Developer
       monthlyUnitCost: 0
       # globalSeatCap: <number>
-      requireApproval: true
+      requireApproval: true              # default true for the Developer licence tier
+      managerCanApprove: false           # default false for Developer: only the default approvers decide
       inactivityPolicy:
         graceDays: 14
         warn1Days: 30
@@ -54,6 +55,7 @@ lookerCoreAdmin:
     defaultApprovers:
       - <approver-email>
     preApprovedDomains: []               # domain ids whose requests skip approval for tiers that allow it
+    # minJustificationLength: 1          # a justification is mandatory; raise the minimum length if you want
     managedGroups:
       - env: <env-id>
         domain: <domain-id>

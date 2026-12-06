@@ -40,6 +40,7 @@ export interface LookerCoreAdminConfig {
   governance: {
     defaultApprovers: string[];
     preApprovedDomains: string[];
+    minJustificationLength: number;
     managedGroups: ManagedGroup[];
   };
   schedule: { syncCron: string; activityCron: string };
@@ -64,6 +65,8 @@ export type LookerCoreAdminConfigResult =
 export const LOOKER_CORE_ADMIN_DEFAULTS = {
   syncCron: '0 */3 * * *',
   activityCron: '0 6 * * *',
+  /** Spec §4.1: the business justification is mandatory, with no minimum length given; adopters may raise it. */
+  minJustificationLength: 1,
 } as const;
 
 const ID = /^[a-z0-9][a-z0-9_-]*$/;
@@ -120,6 +123,7 @@ const schema = z.strictObject({
           .optional(),
         globalSeatCap: nonNegInt.optional(),
         requireApproval: z.boolean().optional(),
+        managerCanApprove: z.boolean().optional(),
         inactivityPolicy: z
           .strictObject({
             graceDays: nonNegInt.optional(),
@@ -135,6 +139,12 @@ const schema = z.strictObject({
     .strictObject({
       defaultApprovers: z.array(email).optional(),
       preApprovedDomains: z.array(z.string()).optional(),
+      minJustificationLength: z
+        .number()
+        .int({ error: 'must be a whole number' })
+        .min(1, { error: 'must be 1 or more (a justification is mandatory)' })
+        .max(2000, { error: 'must be 2000 or less' })
+        .optional(),
       managedGroups: z
         .array(
           z.strictObject({
@@ -218,6 +228,16 @@ function checkUrl(value: string, production: boolean): string | undefined {
     return 'must be an absolute HTTPS URL';
   }
   if (url.protocol !== 'https:') return 'must be an absolute HTTPS URL';
+  // The API lives at <origin>/api/4.0: anything else in the URL is a mistake, and credentials would leak into logs.
+  if (
+    url.username ||
+    url.password ||
+    url.pathname !== '/' ||
+    url.search ||
+    url.hash
+  ) {
+    return 'must be the instance origin only (https://host[:port]), without credentials, path, query or fragment';
+  }
   const host = url.hostname.toLowerCase();
   if (
     production &&
@@ -267,12 +287,22 @@ export function readLookerCoreAdminConfig(
 
   const environments: EnvironmentConfig[] = [];
   const envIds = new Set<string>();
+  const liveLooker = c.providers?.lookerApi?.mode === 'live';
+  if (!c.environments?.length) {
+    issue('environments', 'at least one environment is required');
+  }
   (c.environments ?? []).forEach((env, i) => {
     if (envIds.has(env.id))
       issue(`environments[${i}].id`, 'duplicate environment id');
     envIds.add(env.id);
     const urlProblem = checkUrl(env.lookerBaseUrl, options.production);
     if (urlProblem) issue(`environments[${i}].lookerBaseUrl`, urlProblem);
+    if (liveLooker && !env.lookerApi) {
+      issue(
+        `environments[${i}].lookerApi`,
+        'is required when providers.lookerApi.mode is live',
+      );
+    }
     if (shadowMode && env.shadowMode === false) {
       warnings.push(
         `${ROOT}.environments[${i}].shadowMode is ignored: the global shadowMode is on`,
@@ -317,7 +347,9 @@ export function readLookerCoreAdminConfig(
       licenceTier,
       monthlyUnitCost: t.monthlyUnitCost,
       globalSeatCap: t.globalSeatCap,
-      requireApproval: t.requireApproval ?? false,
+      // Developer seats cost the most (spec §3.2): approval by the default approvers unless the adopter says otherwise.
+      requireApproval: t.requireApproval ?? licenceTier === 'developer',
+      managerCanApprove: t.managerCanApprove ?? licenceTier !== 'developer',
       inactivityPolicy,
     };
   }
@@ -375,6 +407,9 @@ export function readLookerCoreAdminConfig(
           normalizeEmail,
         ),
         preApprovedDomains: c.governance?.preApprovedDomains ?? [],
+        minJustificationLength:
+          c.governance?.minJustificationLength ??
+          LOOKER_CORE_ADMIN_DEFAULTS.minJustificationLength,
         managedGroups,
       },
       schedule: {

@@ -252,6 +252,76 @@ describe('readLookerCoreAdminConfig', () => {
     expect(text).not.toContain('s3cr3t');
   });
 
+  it('requires at least one environment', () => {
+    expect(paths({})).toEqual(['lookerCoreAdmin.environments']);
+    expect(paths({ ...base(), environments: [] })).toContain(
+      'lookerCoreAdmin.environments',
+    );
+  });
+
+  it('requires API credentials on every environment when the Looker API is live', () => {
+    const c = base();
+    delete c.environments[0].lookerApi;
+    expect(paths(c)).toEqual([]);
+    expect(paths({ ...c, providers: { lookerApi: { mode: 'live' } } })).toEqual(
+      ['lookerCoreAdmin.environments[0].lookerApi'],
+    );
+  });
+
+  it.each([
+    ['credentials', 'https://user:pw@looker-a.example.test'],
+    ['a path', 'https://looker-a.example.test/some/path'],
+    ['a query', 'https://looker-a.example.test/?x=1'],
+    ['a fragment', 'https://looker-a.example.test/#x'],
+  ])('refuses a Looker URL with %s', (_name, url) => {
+    const c = base();
+    c.environments[0].lookerBaseUrl = url;
+    expect(paths(c)).toEqual(['lookerCoreAdmin.environments[0].lookerBaseUrl']);
+  });
+
+  it('defaults the Developer licence tier to approval required and no manager approval', () => {
+    const r = read({
+      ...base(),
+      tiers: {
+        developer: {},
+        viewer: {},
+        analysts: { licenceTier: 'developer' },
+      },
+      governance: { managedGroups: [] },
+    });
+    if (!r.configured || !r.config) throw new Error('expected a config');
+    const t = r.config.tiers;
+    expect([
+      t.developer.requireApproval,
+      t.developer.managerCanApprove,
+    ]).toEqual([true, false]);
+    expect([t.analysts.requireApproval, t.analysts.managerCanApprove]).toEqual([
+      true,
+      false,
+    ]);
+    expect([t.viewer.requireApproval, t.viewer.managerCanApprove]).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  it('reads the minimum justification length, mandatory (1) by default', () => {
+    const r1 = read(base());
+    expect(r1.configured && r1.config?.governance.minJustificationLength).toBe(
+      1,
+    );
+    const c = base();
+    c.governance.minJustificationLength = 20;
+    const r2 = read(c);
+    expect(r2.configured && r2.config?.governance.minJustificationLength).toBe(
+      20,
+    );
+    c.governance.minJustificationLength = 0;
+    expect(paths(c)).toEqual([
+      'lookerCoreAdmin.governance.minJustificationLength',
+    ]);
+  });
+
   it('accepts the annotated example of templates/ once its placeholders are filled', () => {
     const file = path.resolve(
       __dirname,
