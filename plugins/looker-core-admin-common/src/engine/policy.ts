@@ -66,11 +66,39 @@ export function decideRequest(input: RequestDecisionInput): RequestDecision {
       ? { outcome: 'provision' }
       : { outcome: 'queue' };
   }
-  const excluded = new Set([target, normalizeEmail(input.requesterEmail)]);
-  const approvers = [
+  const approvers = approversFor({
+    group,
+    tier,
+    defaultApprovers: input.defaultApprovers,
+    requesterEmail: input.requesterEmail,
+    targetEmail: target,
+  });
+  if (approvers.length === 0)
+    return { outcome: 'refuse', reason: 'NO_APPROVER' };
+  return { outcome: 'pending_approval', approvers };
+}
+
+/**
+ * Who may decide a request on `group`: the default approvers, plus the group manager when the tier allows manager
+ * approval, never the requester nor the target (no self-approval). Lowercased, without duplicates.
+ *
+ * @public
+ */
+export function approversFor(input: {
+  group: ManagedGroup;
+  tier: TierPolicy;
+  defaultApprovers: readonly string[];
+  requesterEmail: string;
+  targetEmail: string;
+}): string[] {
+  const excluded = new Set([
+    normalizeEmail(input.targetEmail),
+    normalizeEmail(input.requesterEmail),
+  ]);
+  return [
     ...input.defaultApprovers,
-    ...(tier.managerCanApprove && group.managerEmail
-      ? [group.managerEmail]
+    ...(input.tier.managerCanApprove && input.group.managerEmail
+      ? [input.group.managerEmail]
       : []),
   ]
     .map(normalizeEmail)
@@ -78,7 +106,4 @@ export function decideRequest(input: RequestDecisionInput): RequestDecision {
       (email, index, all) =>
         email !== '' && !excluded.has(email) && all.indexOf(email) === index,
     );
-  if (approvers.length === 0)
-    return { outcome: 'refuse', reason: 'NO_APPROVER' };
-  return { outcome: 'pending_approval', approvers };
 }

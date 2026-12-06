@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
+import { advisoryLockKeys } from '@belayline/backstage-plugin-gcp-core-node';
 import {
   normalizeEmail,
   type DriftFindingType,
@@ -46,11 +47,13 @@ export type RequestPatch = Partial<
     | 'status'
     | 'approverEmail'
     | 'decisionReason'
-    | 'queuePosition'
     | 'decidedAt'
     | 'provisionedAt'
   >
-> & { queuePosition?: number | null };
+> & {
+  /** `null` clears the position (the request left the queue). */
+  queuePosition?: number | null;
+};
 
 /** A seat or a former seat (spec §5.1 `memberships`). @public */
 export interface StoredMembership {
@@ -173,7 +176,9 @@ function toRequest(r: any): StoredRequest {
 }
 
 const requestColumns = (
-  p: Partial<StoredRequest> & { queuePosition?: number | null },
+  p: Partial<Omit<StoredRequest, 'queuePosition'>> & {
+    queuePosition?: number | null;
+  },
 ) =>
   defined({
     request_type: p.requestType,
@@ -245,6 +250,29 @@ export class LookerStore {
   /** Runs `fn` in one transaction: everything it writes commits together or not at all. */
   async transaction<R>(fn: (store: LookerStore) => Promise<R>): Promise<R> {
     return this.db.transaction(trx => fn(new LookerStore(trx)));
+  }
+
+  /**
+   * Takes the transaction-level advisory lock of a group (released at commit or rollback), so decisions that read
+   * then write the group's seats and queue never interleave. Call it inside `transaction()`. Keys: gcp-core
+   * `advisoryLockKeys`; function: `pg_advisory_xact_lock(int, int)`
+   * (https://www.postgresql.org/docs/16/functions-admin.html#FUNCTIONS-ADVISORY-LOCKS).
+   */
+  async lockGroup(groupId: string): Promise<void> {
+    await this.xactLock(`looker-core-admin:group:${groupId}`);
+  }
+
+  /**
+   * Same lock, for a whole tier: seat decisions read the tier's global cap across its groups, so they take it.
+   * Order when both are needed: group, then tier.
+   */
+  async lockTier(tierId: string): Promise<void> {
+    await this.xactLock(`looker-core-admin:tier:${tierId}`);
+  }
+
+  private async xactLock(name: string): Promise<void> {
+    const [a, b] = advisoryLockKeys(name);
+    await this.db.raw('select pg_advisory_xact_lock(?, ?)', [a, b]);
   }
 
   // --- Managed groups (registry, seeded from configuration) ---

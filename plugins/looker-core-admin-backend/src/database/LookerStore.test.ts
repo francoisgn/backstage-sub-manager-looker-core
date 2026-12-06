@@ -194,6 +194,35 @@ describe.each(databases.eachSupportedId())('LookerStore on %p', databaseId => {
       expect(await store.listRequests({})).toEqual([]);
     });
 
+    it('serialises work on one group through a transaction lock', async () => {
+      const order: string[] = [];
+      let release!: () => void;
+      const held = new Promise<void>(r => {
+        release = r;
+      });
+      const first = store.transaction(async tx => {
+        await tx.lockGroup(group.id);
+        order.push('first locked');
+        await held;
+        order.push('first done');
+      });
+      await new Promise(r => setTimeout(r, 100));
+      const second = store.transaction(async tx => {
+        await tx.lockGroup(group.id);
+        order.push('second locked');
+      });
+      await new Promise(r => setTimeout(r, 200));
+      order.push('releasing');
+      release();
+      await Promise.all([first, second]);
+      expect(order).toEqual([
+        'first locked',
+        'releasing',
+        'first done',
+        'second locked',
+      ]);
+    });
+
     it('records job runs', async () => {
       const id = await store.startJobRun(
         'looker-sync',
