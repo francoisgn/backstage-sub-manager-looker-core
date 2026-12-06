@@ -1,0 +1,269 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { parse } from 'yaml';
+import { readLookerCoreAdminConfig } from './readConfig';
+
+function base(): Record<string, any> {
+  return {
+    environments: [
+      {
+        id: 'env-a',
+        name: 'Env A',
+        gcpProjectId: 'placeholder',
+        lookerBaseUrl: 'https://looker-a.example.test',
+        lookerApi: { clientId: 'client-id', clientSecret: 's3cr3t-value' },
+      },
+    ],
+    tiers: {
+      viewer: {
+        monthlyUnitCost: 30,
+        inactivityPolicy: {
+          graceDays: 14,
+          warn1Days: 30,
+          warn2Days: 45,
+          reclaimDays: 60,
+        },
+      },
+      developer: { monthlyUnitCost: 125, requireApproval: true },
+    },
+    governance: {
+      defaultApprovers: ['Approver@Example.com'],
+      preApprovedDomains: ['domain-alpha'],
+      managedGroups: [
+        {
+          env: 'env-a',
+          domain: 'domain-alpha',
+          roleTier: 'viewer',
+          groupEmail: 'looker-alpha-viewers@example.com',
+          seatCap: 10,
+        },
+      ],
+    },
+  };
+}
+
+const read = (raw: unknown, production = false) =>
+  readLookerCoreAdminConfig(raw, { production });
+const paths = (raw: unknown, production = false) => {
+  const r = read(raw, production);
+  return r.configured ? r.issues.map(i => i.path) : [];
+};
+
+describe('readLookerCoreAdminConfig', () => {
+  it('reports a missing section as not configured', () => {
+    expect(read(undefined)).toEqual({ configured: false });
+  });
+
+  it('reads a valid section with its defaults', () => {
+    const r = read(base());
+    expect(r.configured && r.issues).toEqual([]);
+    if (!r.configured || !r.config) throw new Error('expected a config');
+    expect(r.config.mode).toBe('native');
+    expect(r.config.shadowMode).toBe(true);
+    expect(r.config.environments[0].shadowMode).toBe(true);
+    expect(r.config.schedule).toEqual({
+      syncCron: '0 */3 * * *',
+      activityCron: '0 6 * * *',
+    });
+    expect(r.config.providers).toEqual({
+      cloudIdentity: 'simulated',
+      lookerApi: 'simulated',
+      directory: 'simulated',
+    });
+    expect(r.config.tiers.viewer).toMatchObject({
+      id: 'viewer',
+      licenceTier: 'viewer',
+      requireApproval: false,
+      displayName: 'viewer',
+    });
+    expect(r.config.governance.defaultApprovers).toEqual([
+      'approver@example.com',
+    ]);
+    expect(r.config.governance.managedGroups[0]).toEqual({
+      id: 'env-a:looker-alpha-viewers@example.com',
+      env: 'env-a',
+      domain: 'domain-alpha',
+      roleTier: 'viewer',
+      groupEmail: 'looker-alpha-viewers@example.com',
+      preApproved: false,
+      seatCap: 10,
+      active: true,
+    });
+  });
+
+  it('reads dryRun as a deprecated alias of shadowMode', () => {
+    const r = read({ ...base(), dryRun: false });
+    expect(r.configured && r.config?.shadowMode).toBe(false);
+    expect(r.configured && r.warnings.join()).toContain(
+      'lookerCoreAdmin.dryRun is deprecated',
+    );
+  });
+
+  it('refuses shadowMode and dryRun set to different values', () => {
+    expect(paths({ ...base(), shadowMode: true, dryRun: false })).toEqual([
+      'lookerCoreAdmin.dryRun',
+    ]);
+  });
+
+  it('accepts mock as an alias of simulated', () => {
+    const r = read({
+      ...base(),
+      providers: {
+        lookerApi: { mode: 'mock' },
+        cloudIdentity: { mode: 'google' },
+      },
+    });
+    expect(r.configured && r.config?.providers).toEqual({
+      cloudIdentity: 'google',
+      lookerApi: 'simulated',
+      directory: 'simulated',
+    });
+  });
+
+  it('keeps an environment in shadow mode when the global mode is on, and lets it add safety otherwise', () => {
+    const on = base();
+    on.environments[0].shadowMode = false;
+    const r1 = read(on);
+    expect(r1.configured && r1.config?.environments[0].shadowMode).toBe(true);
+    expect(r1.configured && r1.warnings.join()).toContain(
+      'lookerCoreAdmin.environments[0].shadowMode',
+    );
+    const off: Record<string, any> = { ...base(), shadowMode: false };
+    off.environments[0].shadowMode = true;
+    const r2 = read(off);
+    expect(r2.configured && r2.config?.environments[0].shadowMode).toBe(true);
+  });
+
+  it('refuses the proxy mode until it ships (ADR 0005)', () => {
+    expect(paths({ ...base(), mode: 'proxy' })).toEqual([
+      'lookerCoreAdmin.mode',
+    ]);
+  });
+
+  it.each([
+    [
+      'duplicate environment id',
+      (c: any) => c.environments.push({ ...c.environments[0] }),
+      'lookerCoreAdmin.environments[1].id',
+    ],
+    [
+      'environment id not lowercase',
+      (c: any) => {
+        c.environments[0].id = 'Env A';
+        c.governance.managedGroups = [];
+      },
+      'lookerCoreAdmin.environments[0].id',
+    ],
+    [
+      'plain http URL',
+      (c: any) => {
+        c.environments[0].lookerBaseUrl = 'http://looker-a.example.test';
+      },
+      'lookerCoreAdmin.environments[0].lookerBaseUrl',
+    ],
+    [
+      'group in an unknown environment',
+      (c: any) => {
+        c.governance.managedGroups[0].env = 'env-z';
+      },
+      'lookerCoreAdmin.governance.managedGroups[0].env',
+    ],
+    [
+      'group with an unknown tier',
+      (c: any) => {
+        c.governance.managedGroups[0].roleTier = 'gold';
+      },
+      'lookerCoreAdmin.governance.managedGroups[0].roleTier',
+    ],
+    [
+      'group e-mail not an e-mail',
+      (c: any) => {
+        c.governance.managedGroups[0].groupEmail = 'not-an-email';
+      },
+      'lookerCoreAdmin.governance.managedGroups[0].groupEmail',
+    ],
+    [
+      'duplicate managed group',
+      (c: any) =>
+        c.governance.managedGroups.push({ ...c.governance.managedGroups[0] }),
+      'lookerCoreAdmin.governance.managedGroups[1].groupEmail',
+    ],
+    [
+      'adopter tier without licenceTier',
+      (c: any) => {
+        c.tiers.conversational_analytics = { monthlyUnitCost: 20 };
+      },
+      'lookerCoreAdmin.tiers.conversational_analytics.licenceTier',
+    ],
+    [
+      'inactivity thresholds out of order',
+      (c: any) => {
+        c.tiers.viewer.inactivityPolicy.warn2Days = 20;
+      },
+      'lookerCoreAdmin.tiers.viewer.inactivityPolicy',
+    ],
+    [
+      'negative seat cap',
+      (c: any) => {
+        c.governance.managedGroups[0].seatCap = -1;
+      },
+      'lookerCoreAdmin.governance.managedGroups[0].seatCap',
+    ],
+    [
+      'unknown key',
+      (c: any) => {
+        c.lookerBaseURL = 'x';
+      },
+      'lookerCoreAdmin',
+    ],
+  ])('reports %s by key', (_name, mutate, expected) => {
+    const c = base();
+    mutate(c);
+    expect(paths(c)).toContain(expected);
+  });
+
+  it('accepts an adopter tier mapped to a licence tier', () => {
+    const c = base();
+    c.tiers.conversational_analytics = { licenceTier: 'viewer' };
+    const r = read(c);
+    expect(
+      r.configured && r.config?.tiers.conversational_analytics.licenceTier,
+    ).toBe('viewer');
+  });
+
+  it('refuses placeholder domains in production only', () => {
+    const c = base();
+    c.environments[0].lookerBaseUrl = 'https://looker.example.com';
+    expect(paths(c, false)).toEqual([]);
+    expect(paths(c, true)).toEqual([
+      'lookerCoreAdmin.environments[0].lookerBaseUrl',
+    ]);
+  });
+
+  it('never puts a value in an issue message, even a secret in a wrongly typed field', () => {
+    const c = base();
+    c.environments[0].lookerApi.clientSecret = ['s3cr3t-value'];
+    c.environments[0].lookerBaseUrl = 'ftp://s3cr3t-host';
+    const r = read(c);
+    const text = r.configured ? JSON.stringify(r.issues) : '';
+    expect(text).toContain(
+      'lookerCoreAdmin.environments[0].lookerApi.clientSecret',
+    );
+    expect(text).not.toContain('s3cr3t');
+  });
+
+  it('accepts the annotated example of templates/ once its placeholders are filled', () => {
+    const file = path.resolve(
+      __dirname,
+      '../../../../templates/app-config.example.yaml',
+    );
+    const filled = fs
+      .readFileSync(file, 'utf8')
+      .replace(/<env-id>/g, 'env-a')
+      .replace(/<([a-z-]+)-email>/g, '$1@example.com')
+      .replace(/<[^>\n]+>/g, 'placeholder')
+      .replace(/\$\{[A-Z_]+\}/g, 'from-env');
+    const r = read(parse(filled).lookerCoreAdmin);
+    expect(r.configured && r.issues).toEqual([]);
+  });
+});

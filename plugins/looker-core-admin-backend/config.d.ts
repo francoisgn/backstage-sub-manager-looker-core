@@ -61,6 +61,11 @@ export interface Config {
       [tierId: string]: {
         /** Display name. */
         displayName?: string;
+        /**
+         * Looker licence tier this tier is counted and priced as. Defaults to the tier id for `developer`, `standard`
+         * and `viewer`; required for any other tier id (ADR 0002).
+         */
+        licenceTier?: 'developer' | 'standard' | 'viewer';
         /** Monthly unit cost used for cost estimates only (FinOps chargeback); no currency conversion. */
         monthlyUnitCost?: number;
         /** Optional global seat cap of the tier, across all managed groups. */

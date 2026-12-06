@@ -2104,6 +2104,7 @@ __metadata:
   dependencies:
     "@backstage/cli": "npm:^0.36.8"
     "@backstage/plugin-permission-common": "npm:^0.9.13"
+    yaml: "npm:^2.2.2"
     zod: "npm:^4.6.7"
   languageName: unknown
   linkType: soft
