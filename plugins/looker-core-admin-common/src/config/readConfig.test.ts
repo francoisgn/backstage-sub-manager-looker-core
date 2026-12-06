@@ -322,6 +322,113 @@ describe('readLookerCoreAdminConfig', () => {
     ]);
   });
 
+  describe('values substituted from environment variables (strings)', () => {
+    // Numbers are offsets from `num` so that the inactivity thresholds stay ordered when `num` is valid.
+    const withStrings = (v: { flag: string; num: string }) => {
+      const plus = (n: number) =>
+        /^\d+$/.test(v.num) ? String(Number(v.num) + n) : v.num;
+      const raw = base();
+      raw.shadowMode = v.flag;
+      raw.environments[0].shadowMode = v.flag;
+      raw.tiers.viewer.requireApproval = v.flag;
+      raw.tiers.viewer.managerCanApprove = v.flag;
+      raw.tiers.viewer.monthlyUnitCost = v.num;
+      raw.tiers.viewer.globalSeatCap = v.num;
+      raw.tiers.viewer.inactivityPolicy = {
+        graceDays: v.num,
+        warn1Days: plus(1),
+        warn2Days: plus(2),
+        reclaimDays: plus(3),
+      };
+      raw.governance.minJustificationLength = v.num;
+      raw.governance.managedGroups[0].preApproved = v.flag;
+      raw.governance.managedGroups[0].seatCap = v.num;
+      return raw;
+    };
+
+    it.each([
+      ['true', true],
+      ['false', false],
+    ])(
+      'reads the exact string %p of every boolean key and numeric strings of every number key',
+      (flag, value) => {
+        const r = read(withStrings({ flag, num: '5' }));
+        expect(r.configured && r.issues).toEqual([]);
+        if (!r.configured || !r.config) throw new Error('expected a config');
+        const c = r.config;
+        expect(c.shadowMode).toBe(value);
+        expect(c.environments[0].shadowMode).toBe(value);
+        expect([
+          c.tiers.viewer.requireApproval,
+          c.tiers.viewer.managerCanApprove,
+        ]).toEqual([value, value]);
+        expect(c.governance.managedGroups[0].preApproved).toBe(value);
+        expect([
+          c.tiers.viewer.monthlyUnitCost,
+          c.tiers.viewer.globalSeatCap,
+          c.tiers.viewer.inactivityPolicy?.graceDays,
+          c.tiers.viewer.inactivityPolicy?.reclaimDays,
+          c.governance.minJustificationLength,
+          c.governance.managedGroups[0].seatCap,
+        ]).toEqual([5, 5, 5, 8, 5, 5]);
+      },
+    );
+
+    it('reads dryRun as a string too', () => {
+      const r = read({ ...base(), dryRun: 'false' });
+      expect(r.configured && r.config?.shadowMode).toBe(false);
+    });
+
+    it.each(['TRUE', 'yes', '1', '', ' true', 'off'])(
+      'refuses the boolean string %p at start rather than defaulting (fails closed)',
+      flag => {
+        const raw = withStrings({ flag, num: '5' });
+        expect(paths(raw)).toEqual([
+          'lookerCoreAdmin.shadowMode',
+          'lookerCoreAdmin.environments[0].shadowMode',
+          'lookerCoreAdmin.tiers.viewer.requireApproval',
+          'lookerCoreAdmin.tiers.viewer.managerCanApprove',
+          'lookerCoreAdmin.governance.managedGroups[0].preApproved',
+        ]);
+        expect(
+          read(raw).configured && (read(raw) as any).config,
+        ).toBeUndefined();
+      },
+    );
+
+    it.each(['five', '', '5 ', '0x10', '1e3', 'NaN', '-'])(
+      'refuses the number string %p',
+      num => {
+        expect(paths(withStrings({ flag: 'true', num }))).toEqual([
+          'lookerCoreAdmin.tiers.viewer.monthlyUnitCost',
+          'lookerCoreAdmin.tiers.viewer.globalSeatCap',
+          'lookerCoreAdmin.tiers.viewer.inactivityPolicy.graceDays',
+          'lookerCoreAdmin.tiers.viewer.inactivityPolicy.warn1Days',
+          'lookerCoreAdmin.tiers.viewer.inactivityPolicy.warn2Days',
+          'lookerCoreAdmin.tiers.viewer.inactivityPolicy.reclaimDays',
+          'lookerCoreAdmin.governance.minJustificationLength',
+          'lookerCoreAdmin.governance.managedGroups[0].seatCap',
+        ]);
+      },
+    );
+
+    it('still checks the range of a numeric string', () => {
+      const raw = base();
+      raw.governance.managedGroups[0].seatCap = '-1';
+      raw.tiers.viewer.monthlyUnitCost = '12.5';
+      raw.tiers.viewer.globalSeatCap = '2.5';
+      expect(paths(raw)).toEqual([
+        'lookerCoreAdmin.tiers.viewer.globalSeatCap',
+        'lookerCoreAdmin.governance.managedGroups[0].seatCap',
+      ]);
+    });
+
+    it('keeps shadow mode on when it is absent (safe default)', () => {
+      const r = read(base());
+      expect(r.configured && r.config?.shadowMode).toBe(true);
+    });
+  });
+
   it('accepts the annotated example of templates/ once its placeholders are filled', () => {
     const file = path.resolve(
       __dirname,

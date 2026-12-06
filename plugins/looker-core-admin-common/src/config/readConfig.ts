@@ -78,10 +78,35 @@ const email = z
   .trim()
   .toLowerCase()
   .pipe(z.email({ error: 'must be an e-mail address' }));
-const nonNegInt = z
-  .number()
-  .int({ error: 'must be a whole number' })
-  .min(0, { error: 'must be 0 or more' });
+/**
+ * Backstage substitutes `${ENV_VAR}` as a string, so a key set from the environment arrives as "true" or "12".
+ * A boolean is a real boolean or exactly "true"/"false"; anything else is an issue (fatal at start), never a silent
+ * default, so a mistyped safety switch cannot fail open.
+ */
+const flag = z.union(
+  [z.boolean(), z.enum(['true', 'false']).transform(v => v === 'true')],
+  { error: 'must be true or false' },
+);
+/** A number, or a plain decimal string ("12", "12.5", "-1"); not "", "0x10", "1e3" nor padded. */
+const numeric = (inner: z.ZodNumber) =>
+  z
+    .union(
+      [
+        z.number(),
+        z
+          .string()
+          .regex(/^-?\d+(\.\d+)?$/)
+          .transform(Number),
+      ],
+      { error: 'must be a number' },
+    )
+    .pipe(inner);
+const nonNegInt = numeric(
+  z
+    .number()
+    .int({ error: 'must be a whole number' })
+    .min(0, { error: 'must be 0 or more' }),
+);
 const mockAlias = <T extends string>(values: readonly [T, ...T[]]) =>
   z
     .enum([...values, 'mock'] as [T | 'mock', ...(T | 'mock')[]])
@@ -89,8 +114,8 @@ const mockAlias = <T extends string>(values: readonly [T, ...T[]]) =>
 
 const schema = z.strictObject({
   mode: z.enum(['native', 'proxy']).optional(),
-  shadowMode: z.boolean().optional(),
-  dryRun: z.boolean().optional(),
+  shadowMode: flag.optional(),
+  dryRun: flag.optional(),
   environments: z
     .array(
       z.strictObject({
@@ -100,7 +125,7 @@ const schema = z.strictObject({
         name: z.string().optional(),
         gcpProjectId: z.string().optional(),
         lookerBaseUrl: z.string(),
-        shadowMode: z.boolean().optional(),
+        shadowMode: flag.optional(),
         lookerApi: z
           .strictObject({ clientId: z.string(), clientSecret: z.string() })
           .optional(),
@@ -117,13 +142,12 @@ const schema = z.strictObject({
         licenceTier: z
           .enum(LICENCE_TIERS as [LicenceTier, ...LicenceTier[]])
           .optional(),
-        monthlyUnitCost: z
-          .number()
-          .min(0, { error: 'must be 0 or more' })
-          .optional(),
+        monthlyUnitCost: numeric(
+          z.number().min(0, { error: 'must be 0 or more' }),
+        ).optional(),
         globalSeatCap: nonNegInt.optional(),
-        requireApproval: z.boolean().optional(),
-        managerCanApprove: z.boolean().optional(),
+        requireApproval: flag.optional(),
+        managerCanApprove: flag.optional(),
         inactivityPolicy: z
           .strictObject({
             graceDays: nonNegInt.optional(),
@@ -139,12 +163,13 @@ const schema = z.strictObject({
     .strictObject({
       defaultApprovers: z.array(email).optional(),
       preApprovedDomains: z.array(z.string()).optional(),
-      minJustificationLength: z
-        .number()
-        .int({ error: 'must be a whole number' })
-        .min(1, { error: 'must be 1 or more (a justification is mandatory)' })
-        .max(2000, { error: 'must be 2000 or less' })
-        .optional(),
+      minJustificationLength: numeric(
+        z
+          .number()
+          .int({ error: 'must be a whole number' })
+          .min(1, { error: 'must be 1 or more (a justification is mandatory)' })
+          .max(2000, { error: 'must be 2000 or less' }),
+      ).optional(),
       managedGroups: z
         .array(
           z.strictObject({
@@ -155,7 +180,7 @@ const schema = z.strictObject({
             roleTier: z.string(),
             groupEmail: email,
             managerEmail: email.optional(),
-            preApproved: z.boolean().optional(),
+            preApproved: flag.optional(),
             seatCap: nonNegInt.optional(),
           }),
         )
