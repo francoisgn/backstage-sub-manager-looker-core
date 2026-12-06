@@ -9,7 +9,7 @@ function base(): Record<string, any> {
       {
         id: 'env-a',
         name: 'Env A',
-        gcpProjectId: 'placeholder',
+        gcpProjectId: '<gcp-project-id>',
         lookerBaseUrl: 'https://looker-a.example.test',
         lookerApi: { clientId: 'client-id', clientSecret: 's3cr3t-value' },
       },
