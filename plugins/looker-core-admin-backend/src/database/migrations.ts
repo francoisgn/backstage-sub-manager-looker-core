@@ -152,6 +152,25 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    // Queue entry time (operator decision of 2026-12-06, #38): the waitlist order key. Additive and nullable; rows
+    // queued before it get their creation time, the order they had until then.
+    name: '20261207000000_request_queued_at',
+    async up(knex) {
+      await knex.schema.alterTable(T.requests, t => {
+        t.timestamp('queued_at', { useTz: true });
+      });
+      await knex(T.requests)
+        .where({ status: 'queued' })
+        .whereNull('queued_at')
+        .update({ queued_at: knex.ref('created_at') });
+    },
+    async down(knex) {
+      await knex.schema.alterTable(T.requests, t => {
+        t.dropColumn('queued_at');
+      });
+    },
+  },
 ];
 
 const source: Knex.MigrationSource<Migration> = {
@@ -169,6 +188,11 @@ const config: Knex.MigratorConfig = {
 export async function migrateLatest(knex: Knex): Promise<string[]> {
   const [, applied] = await knex.migrate.latest(config);
   return applied as string[];
+}
+
+/** Applies the next pending migration only (tests of a migration on older data). @internal */
+export async function migrateUp(knex: Knex): Promise<void> {
+  await knex.migrate.up(config);
 }
 
 /** Rolls every migration back (tests only). @internal */

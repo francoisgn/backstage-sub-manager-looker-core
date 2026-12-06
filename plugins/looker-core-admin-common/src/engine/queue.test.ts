@@ -107,6 +107,44 @@ describe('planPromotions', () => {
     expect(computeQueuePositions(s.queue)).toEqual({ t2: 1, a0: 2 });
   });
 
+  it('orders by queue entry time, not creation time: an old request queued late waits behind (#38)', () => {
+    const s = state({
+      activeSeats: seat('gA', 1),
+      queue: [
+        {
+          requestId: 'old',
+          groupId: 'gA',
+          createdAt: '2026-01-01T00:00:00Z',
+          queuedAt: '2026-01-05T00:00:00Z',
+        },
+        {
+          requestId: 'early',
+          groupId: 'gA',
+          createdAt: '2026-01-03T00:00:00Z',
+          queuedAt: '2026-01-03T00:00:00Z',
+        },
+      ],
+    });
+    expect(planPromotions(s)).toEqual(['early']);
+    expect(computeQueuePositions(s.queue)).toEqual({ early: 1, old: 2 });
+  });
+
+  it('falls back to the creation time when the queue entry time is absent or unreadable (#38)', () => {
+    const s = state({
+      activeSeats: seat('gA', 1),
+      queue: [
+        {
+          requestId: 'b',
+          groupId: 'gA',
+          createdAt: '2026-01-04T00:00:00Z',
+          queuedAt: 'not-a-date',
+        },
+        q('a', 'gA', 2),
+      ],
+    });
+    expect(computeQueuePositions(s.queue)).toEqual({ a: 1, b: 2 });
+  });
+
   it('does not promote across groups', () => {
     const s = state({ activeSeats: seat('gA', 1), queue: [q('b1', 'gB', 1)] });
     expect(

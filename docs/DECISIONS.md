@@ -13,6 +13,7 @@ answers that are not standing rules.
 
 | Date | Scope key | Decision | Source | Status |
 |---|---|---|---|---|
+| 2026-12-06 | `queue.order` | A freed seat goes to the request that entered the waitlist first (queue entry time, `queued_at`), not the oldest request; requests queued before the column existed keep their creation time as entry time; issue #38. | Operator, session of 2026-12-06 | in force |
 | 2026-12-06 | `deps.audit-resolutions` | G5: targeted root `resolutions` to the fixed versions of `tar`, `ws` (>= 8.23.0) and `websocket-driver` (>= 0.8.3, ^0.8.2 until 0.8.3 clears the 7-day age gate on 2026-12-08), identical in every repository of the suite and removed at the next Backstage bump; issue #36, suite issue backstage-gcp-core-specs#26. | Operator, session of 2026-12-06 | in force |
 | 2026-12-06 | `looker.authentication` | Only Looker instances that sign in with Google OAuth are supported in v1: `environments[].authentication` must be `google-oauth`, any other method (Workforce Identity Federation, SAML/OIDC) is refused at start; nested groups are out of scope (only direct memberships are mirrored); issue #33. | Operator, session of 2026-12-06 | in force |
 | 2026-12-06 | `looker.activity-query` | The `system__activity` view and field names are a constant (`DEFAULT_ACTIVITY_QUERY`, the simulator's names) overridable by configuration (`providers.lookerApi.activityQuery`), required with a live Looker API; issue #32. | Operator, session of 2026-12-06 | in force |

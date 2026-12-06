@@ -36,6 +36,8 @@ export interface StoredRequest {
   decisionReason?: string;
   queuePosition?: number;
   createdAt: string;
+  /** When the request entered the waitlist (#38): the FIFO order key. Kept after it leaves the queue. */
+  queuedAt?: string;
   decidedAt?: string;
   provisionedAt?: string;
 }
@@ -51,6 +53,7 @@ export type RequestPatch = Partial<
     | 'decisionReason'
     | 'decidedAt'
     | 'provisionedAt'
+    | 'queuedAt'
   >
 > & {
   /** `null` clears the position (the request left the queue). */
@@ -171,6 +174,7 @@ function toRequest(r: any): StoredRequest {
       decisionReason: opt(r.decision_reason),
       queuePosition: opt(r.queue_position),
       createdAt: iso(r.created_at),
+      queuedAt: iso(r.queued_at),
       decidedAt: iso(r.decided_at),
       provisionedAt: iso(r.provisioned_at),
     }),
@@ -195,6 +199,7 @@ const requestColumns = (
     decision_reason: p.decisionReason,
     queue_position: p.queuePosition,
     created_at: p.createdAt,
+    queued_at: p.queuedAt,
     decided_at: p.decidedAt,
     provisioned_at: p.provisionedAt,
   });
@@ -365,7 +370,7 @@ export class LookerStore {
     return toRequest(row);
   }
 
-  /** Requests, oldest first (FIFO order: `created_at`, then `id`). */
+  /** Requests by creation time, then id (the waitlist order itself is the engine's: queue entry time, #38). */
   async listRequests(filter: {
     statuses?: readonly RequestStatus[];
     groupIds?: readonly string[];

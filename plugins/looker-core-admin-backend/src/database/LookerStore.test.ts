@@ -1,7 +1,12 @@
 import { TestDatabases } from '@backstage/backend-test-utils';
 import type { Knex } from 'knex';
 import { createDatabaseTelemetryRecorder } from '@belayline/backstage-plugin-gcp-core-node';
-import { LOOKER_TABLES, migrateDown, migrateLatest } from './migrations';
+import {
+  LOOKER_TABLES,
+  migrateDown,
+  migrateLatest,
+  migrateUp,
+} from './migrations';
 import { ConflictError, LookerStore } from './LookerStore';
 import { createLookerAuditLog } from './auditLog';
 
@@ -64,6 +69,46 @@ describe.each(databases.eachSupportedId())('LookerStore on %p', databaseId => {
           'group_id',
         ].sort(),
       );
+    });
+
+    it('add the queue entry time, backfilled from the creation time for requests already queued (#38)', async () => {
+      await migrateDown(knex);
+      await migrateUp(knex); // the initial migration only
+      await knex(LOOKER_TABLES.groups).insert({
+        id: group.id,
+        env: group.env,
+        domain: group.domain,
+        role_tier: group.roleTier,
+        group_email: group.groupEmail,
+      });
+      const row = (id: string, status: string, day: number) => ({
+        id,
+        request_type: 'grant',
+        requester_email: 'user-001@example.com',
+        target_email: 'user-001@example.com',
+        group_id: group.id,
+        status,
+        created_at: `2026-01-0${day}T00:00:00.000Z`,
+      });
+      await knex(LOOKER_TABLES.requests).insert([
+        row('00000000-0000-4000-8000-000000000001', 'queued', 1),
+        row('00000000-0000-4000-8000-000000000002', 'pending_approval', 2),
+      ]);
+      await migrateLatest(knex);
+      const rows = await knex(LOOKER_TABLES.requests)
+        .select('status', 'queued_at')
+        .orderBy('id');
+      expect(
+        rows.map(r => [
+          r.status,
+          r.queued_at ? new Date(r.queued_at).toISOString() : null,
+        ]),
+      ).toEqual([
+        ['queued', '2026-01-01T00:00:00.000Z'],
+        ['pending_approval', null],
+      ]);
+      await knex(LOOKER_TABLES.requests).del();
+      await knex(LOOKER_TABLES.groups).del();
     });
 
     it('go down and up again', async () => {

@@ -350,6 +350,49 @@ describe.each(databases.eachSupportedId())(
       expect([second.status, second.queuePosition]).toEqual(['queued', 1]);
     });
 
+    it('gives a freed seat to the request that entered the queue first, not the oldest one (#38)', async () => {
+      const h = await setup({ devSeatCap: 1 });
+      const ctx = { isAdmin: false };
+      const reqs: Awaited<ReturnType<typeof h.service.createRequest>>[] = [];
+      for (const u of ['user-001', 'user-002', 'user-003']) {
+        reqs.push(
+          await h.service.createRequest(
+            `${u}@example.com`,
+            grant(`${u}@example.com`, DEV),
+          ),
+        );
+      }
+      const [holder, created2nd, created3rd] = reqs;
+      await h.service.approve(holder.id, 'approver@example.com', {}, ctx);
+      // The third request is approved (and queued) before the second one.
+      const q3 = await h.service.approve(
+        created3rd.id,
+        'approver@example.com',
+        {},
+        ctx,
+      );
+      const q2 = await h.service.approve(
+        created2nd.id,
+        'approver@example.com',
+        {},
+        ctx,
+      );
+      expect([q3.queuePosition, q2.queuePosition]).toEqual([1, 2]);
+      expect(q2.queuedAt! > q3.queuedAt!).toBe(true);
+      await h.service.createRequest(
+        'approver@example.com',
+        revoke(DEV, 'user-001@example.com'),
+        { isAdmin: true },
+      );
+      expect((await h.store.getRequest(created3rd.id))!.status).toBe(
+        'provisioned',
+      );
+      expect(await h.store.getRequest(created2nd.id)).toMatchObject({
+        status: 'queued',
+        queuePosition: 1,
+      });
+    });
+
     it('refuses to approve a request of a group removed from configuration', async () => {
       const h = await setup();
       const r = await h.service.createRequest(

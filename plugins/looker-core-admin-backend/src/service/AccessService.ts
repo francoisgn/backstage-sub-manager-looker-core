@@ -154,6 +154,7 @@ export class AccessService {
         status,
         createdAt: at,
         ...(status === 'approved' ? { decidedAt: at } : {}),
+        ...(status === 'queued' ? { queuedAt: at } : {}),
       });
       if (status === 'queued') await this.renumberQueue(tx, tier!);
       await this.auditRequest(tx, 'create', actor, request);
@@ -176,11 +177,13 @@ export class AccessService {
       const promotedFirst = await this.promoteInTx(tx, tier, 'system:queue');
       const state = await this.seatState(tx, tier);
       const free = seatAvailability(state, group.id).available;
+      const at = this.iso();
       const r = await tx.transitionRequest(id, ['pending_approval'], {
         status: free ? 'approved' : 'queued',
         approverEmail: actor,
         decisionReason: body.comment,
-        decidedAt: this.iso(),
+        decidedAt: at,
+        ...(free ? {} : { queuedAt: at }),
       });
       if (!free) await this.renumberQueue(tx, tier);
       await this.auditRequest(tx, 'approve', actor, r, body.comment);
@@ -740,6 +743,7 @@ export class AccessService {
           requestId: r.id,
           groupId: r.groupId,
           createdAt: r.createdAt,
+          ...(r.queuedAt ? { queuedAt: r.queuedAt } : {}),
         })),
     };
   }

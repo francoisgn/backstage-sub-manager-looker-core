@@ -6,8 +6,10 @@
 export interface QueuedRequest {
   requestId: string;
   groupId: string;
-  /** ISO 8601 creation time; ties are broken by `requestId`. */
+  /** ISO 8601 creation time: the order key when `queuedAt` is absent or unreadable. */
   createdAt: string;
+  /** ISO 8601 time the request entered the queue (#38): the order key; ties are broken by `requestId`. */
+  queuedAt?: string;
 }
 
 /** @public */
@@ -31,15 +33,20 @@ export interface SeatAvailability {
 
 const capOf = (cap: number | undefined) => (cap && cap > 0 ? cap : null);
 
-/** Creation time; an unreadable one sorts after every dated request, so it can never jump the queue. */
-const createdAt = (r: QueuedRequest) => {
-  const t = Date.parse(r.createdAt);
-  return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
+/**
+ * Queue entry time (operator decision of 2026-12-06, #38), else creation time (rows queued before the column
+ * existed); an unreadable time sorts after every dated request, so it can never jump the queue.
+ */
+const enteredAt = (r: QueuedRequest) => {
+  const queued = r.queuedAt === undefined ? NaN : Date.parse(r.queuedAt);
+  if (!Number.isNaN(queued)) return queued;
+  const created = Date.parse(r.createdAt);
+  return Number.isNaN(created) ? Number.POSITIVE_INFINITY : created;
 };
 
 function fifo(a: QueuedRequest, b: QueuedRequest): number {
-  const ta = createdAt(a);
-  const tb = createdAt(b);
+  const ta = enteredAt(a);
+  const tb = enteredAt(b);
   if (ta !== tb) return ta < tb ? -1 : 1;
   if (a.requestId === b.requestId) return 0;
   return a.requestId < b.requestId ? -1 : 1;
@@ -94,7 +101,7 @@ export function seatAvailability(
 }
 
 /**
- * Queue position of each request within its group's queue, from 1, FIFO by creation time then id.
+ * Queue position of each request within its group's queue, from 1, FIFO by queue entry time (else creation time) then id.
  *
  * @public
  */
