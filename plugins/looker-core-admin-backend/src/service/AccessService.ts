@@ -87,7 +87,8 @@ type Locked = { tx: LookerStore; group: ManagedGroup; tier: TierPolicy };
  * locked re-validation and a locked completion. A write that is skipped (shadow mode), fails, or cannot be checked
  * (directory unavailable) leaves the request `approved`: an approved grant keeps its seat reserved, and
  * `retryApproved()` re-validates and finishes it. A replacement completes in two steps: the incoming user is seated,
- * then the outgoing user's removal is an approved `revoke` request of its own, retried until it is written.
+ * then the outgoing user's removal is an approved `revoke` request of its own, retried until it is written; if the
+ * outgoing user's seat was freed during the incoming `add`, the replacement is rejected and the `add` undone instead.
  *
  * @public
  */
@@ -535,8 +536,11 @@ export class AccessService {
   }
 
   /**
-   * Adds the incoming user first, then removes the outgoing one: the team never loses the seat. On retry the plan is
-   * re-validated under the locks (the outgoing user must still hold the seat, so the seat count never grows).
+   * Adds the incoming user first, then removes the outgoing one: the team never loses the seat. The plan is
+   * re-validated under the locks before the Cloud Identity `add` and again after it, before the incoming user is
+   * seated: the outgoing user must still hold the seat, so the seat count never grows. If the seat was freed during
+   * the `add` (the outgoing user revoked, and the queue may already have taken the seat), the replacement is rejected
+   * by the system and the `add` is undone through a `revoke` request of the incoming user, retried until written.
    */
   private async completeReplacement(
     request: StoredRequest,
@@ -568,11 +572,37 @@ export class AccessService {
     if (check.write) {
       if (!(await this.write('add', request, incoming, actor))) return request;
     }
-    const { done, removal } = await this.locked(
+    const { done, removal, undo } = await this.locked(
       request.groupId,
-      async ({ tx }) => {
+      async ({ tx, group }) => {
         const r = await tx.getRequest(request.id);
         if (r?.status !== 'approved') return { done: r ?? request };
+        if (!(await tx.getSeat(r.groupId, incoming))) {
+          // Re-plan after the add: a seat freed meanwhile may already be someone else's.
+          const seats = await tx.listSeats({ groupId: r.groupId });
+          const plan = planReplacement({
+            requesterEmail: r.requesterEmail,
+            requesterIsAdmin: true,
+            group,
+            groupMembers: seats.map(s => s.userEmail),
+            outgoingEmail: outgoing,
+            incomingEmail: incoming,
+            incomingActive: true, // checked before the add
+          });
+          if (!plan.ok) {
+            const rejected = await this.rejectBySystem(tx, r, plan.reason);
+            const undoAdd = check.write
+              ? await this.insertRevoke(tx, {
+                  actor,
+                  target: incoming,
+                  groupId: r.groupId,
+                  justification: `Undo of replacement ${r.id} (${plan.reason})`,
+                  ticketRef: r.ticketRef,
+                })
+              : undefined;
+            return { done: rejected, undo: undoAdd };
+          }
+        }
         await this.seat(tx, r, incoming);
         const provisioned = await this.markProvisioned(tx, r, actor);
         // The outgoing user's removal is its own request, retried until written.
@@ -594,6 +624,27 @@ export class AccessService {
         return { done: provisioned, removal: rev };
       },
     );
+    if (undo) {
+      const after = await this.completeRevoke(undo, actor);
+      if (after.status === 'approved') {
+        this.o.logger.warn(
+          `Replacement ${request.id}: the incoming user is not removed yet; request ${undo.id} retries it`,
+        );
+        await this.o.store.appendAudit({
+          actor,
+          action: 'looker.replacement.undo_failed',
+          target: incoming,
+          reason: request.justification,
+          ticketRef: request.ticketRef,
+          dryRun: false,
+          details: {
+            groupId: request.groupId,
+            requestId: request.id,
+            removalRequestId: undo.id,
+          },
+        });
+      }
+    }
     if (removal) {
       const after = await this.completeRevoke(removal, actor);
       if (after.status === 'approved') {

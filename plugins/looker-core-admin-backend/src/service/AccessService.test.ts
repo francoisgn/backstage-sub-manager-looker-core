@@ -787,6 +787,110 @@ describe.each(databases.eachSupportedId())(
         ]);
       });
 
+      it('never over the cap when the outgoing user leaves while the incoming add is in flight, queue non-empty', async () => {
+        const h = await withMember();
+        const queued = await h.service.createRequest(
+          'user-003@example.com',
+          grant('user-003@example.com'),
+        );
+        expect(queued.status).toBe('queued');
+        // Hold the Cloud Identity add of the incoming user until the outgoing user has revoked.
+        let release!: () => void;
+        const gate = new Promise<void>(r => {
+          release = r;
+        });
+        let reached!: () => void;
+        const inFlight = new Promise<void>(r => {
+          reached = r;
+        });
+        const realAdd = h.groups.addMember.bind(h.groups);
+        jest
+          .spyOn(h.groups, 'addMember')
+          .mockImplementation(async (group: string, email: string) => {
+            if (email === 'user-002@example.com') {
+              reached();
+              await gate;
+            }
+            return realAdd(group, email);
+          });
+        const rep = h.service.replace(manager, body, ctx);
+        await inFlight;
+        const left = await h.service.createRequest(
+          'user-001@example.com',
+          revoke(),
+        );
+        expect(left.status).toBe('revoked');
+        expect((await h.store.getRequest(queued.id))!.status).toBe(
+          'provisioned',
+        );
+        release();
+        const done = await rep;
+        expect(done).toMatchObject({
+          status: 'rejected',
+          decisionReason: 'NOT_A_MEMBER',
+        });
+        await h.service.retryApproved();
+        expect(
+          (await h.store.listSeats({ groupId: VIEW })).map(s => s.userEmail),
+        ).toEqual(['user-003@example.com']);
+        expect(h.members('looker-alpha-viewers@example.com')).toEqual([
+          'user-003@example.com',
+        ]);
+        expect(await h.store.listRequests({ statuses: ['approved'] })).toEqual(
+          [],
+        );
+      });
+
+      it('undoes the incoming add on retry when the first undo failed', async () => {
+        const h = await withMember();
+        let release!: () => void;
+        const gate = new Promise<void>(r => {
+          release = r;
+        });
+        let reached!: () => void;
+        const inFlight = new Promise<void>(r => {
+          reached = r;
+        });
+        const realAdd = h.groups.addMember.bind(h.groups);
+        jest
+          .spyOn(h.groups, 'addMember')
+          .mockImplementation(async (group: string, email: string) => {
+            if (email === 'user-002@example.com') {
+              reached();
+              await gate;
+            }
+            return realAdd(group, email);
+          });
+        const rep = h.service.replace(manager, body, ctx);
+        await inFlight;
+        await h.service.createRequest('user-001@example.com', revoke());
+        await h.service.createRequest(
+          'user-003@example.com',
+          grant('user-003@example.com'),
+        );
+        jest
+          .spyOn(h.groups, 'removeMember')
+          .mockRejectedValueOnce(new Error('upstream down'));
+        release();
+        expect((await rep).status).toBe('rejected');
+        expect(h.members('looker-alpha-viewers@example.com')).toEqual([
+          'user-002@example.com',
+          'user-003@example.com',
+        ]);
+        const flag = await knex(LOOKER_TABLES.audit).where(
+          'action',
+          'looker.replacement.undo_failed',
+        );
+        expect(flag.map(x => x.target)).toEqual(['user-002@example.com']);
+        await h.service.retryApproved();
+        expect(h.members('looker-alpha-viewers@example.com')).toEqual([
+          'user-003@example.com',
+        ]);
+        expect(
+          (await h.store.listSeats({ groupId: VIEW })).map(s => s.userEmail),
+        ).toEqual(['user-003@example.com']);
+      });
+
       it('answers 503 when the directory cannot confirm the incoming user', async () => {
         const h = await withMember({
           activity: { 'user-002@example.com': 'unknown' },
