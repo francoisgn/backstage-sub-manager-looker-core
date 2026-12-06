@@ -172,6 +172,57 @@ describe('detectDrift', () => {
     expect(types(below)).toEqual([]);
   });
 
+  it('reports a user removed from a higher group, still in a lower one, as pending sign-in until they sign in', () => {
+    const s = snapshot({
+      recentRemovals: [{ email: 'user-001@example.com', removedAt: daysAgo(1) }],
+    });
+    s.lookerUsers[0].effectiveTier = 'developer';
+    s.lookerUsers[0].lastLoginAt = daysAgo(3);
+    expect(detectDrift(s, NOW)).toEqual({
+      findings: [],
+      pendingSignIn: ['user-001@example.com'],
+    });
+    // Signed in after the removal: the higher roles should be gone, so it is drift again.
+    s.lookerUsers[0].lastLoginAt = daysAgo(0.5);
+    expect(types(s)).toEqual(['tier_mismatch:user-001@example.com']);
+  });
+
+  it('flags an unmanaged user who signed in after being removed', () => {
+    const s = snapshot({
+      recentRemovals: [{ email: 'user-010@example.com', removedAt: daysAgo(3) }],
+    });
+    s.lookerUsers.push({
+      email: 'user-010@example.com',
+      effectiveTier: 'viewer',
+      isDisabled: false,
+      isServiceAccount: false,
+      lastLoginAt: daysAgo(1),
+    });
+    expect(types(s)).toEqual(['unmanaged_looker_user:user-010@example.com']);
+  });
+
+  it('flags a direct user binding of every role that grants sign-in, whatever the prefix case', () => {
+    const s = snapshot();
+    s.iamBindings!.push(
+      { role: 'roles/looker.viewer', member: 'user:user-020@example.com' },
+      { role: 'roles/looker.admin', member: 'User:user-021@example.com' },
+      { role: 'roles/looker.schemaViewer', member: 'user:user-022@example.com' },
+    );
+    expect(types(s)).toEqual([
+      'direct_iam_binding:user-020@example.com',
+      'direct_iam_binding:user-021@example.com',
+    ]);
+  });
+
+  it('never reports the excluded API user, nor a member whose join date is unknown, as orphaned', () => {
+    const s = snapshot();
+    s.groups[0].members.push(
+      { email: 'looker-api@example.com', since: daysAgo(100) },
+      { email: 'user-015@example.com' },
+    );
+    expect(types(s)).toEqual([]);
+  });
+
   it('skips the IAM check when no policy was read', () => {
     expect(types(snapshot({ iamBindings: undefined }))).toEqual([]);
   });

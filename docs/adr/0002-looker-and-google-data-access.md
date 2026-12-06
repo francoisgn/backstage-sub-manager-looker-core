@@ -22,8 +22,9 @@ Facts:
    `see_users`, `use_sql_runner`, `save_agents`, `admin_agents`; Viewer if `access_data` and none of the above
    ([Roles, section "Permissions and Looker licenses"](https://docs.cloud.google.com/looker/docs/admin-panel-users-roles)).
    Granting `chat_with_explore` to a Viewer does not raise the tier (same page).
-3. **Access through IAM.** Sign-in needs the IAM role `roles/looker.instanceUser`; principals can be users, groups or
-   domains ([Access control](https://docs.cloud.google.com/looker/docs/looker-core-access-control)). Users are created
+3. **Access through IAM.** Sign-in needs the permission `looker.instances.login`, held by the predefined roles
+   `roles/looker.instanceUser`, `roles/looker.viewer` and `roles/looker.admin` (not by `roles/looker.schemaViewer`);
+   principals can be users, groups or domains ([Access control](https://docs.cloud.google.com/looker/docs/looker-core-access-control)). Users are created
    at first sign-in; access is removed through IAM, and the account still appears active on the Users page
    ([User management](https://docs.cloud.google.com/looker/docs/looker-core-user-management)).
 4. **Group mirroring.** With Google OAuth, Looker can mirror Google Groups into Looker groups and assign Looker roles

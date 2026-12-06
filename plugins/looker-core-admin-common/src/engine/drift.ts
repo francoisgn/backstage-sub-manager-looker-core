@@ -9,9 +9,13 @@ const RANK: Record<LicenceTierOrNone, number> = {
   standard: 2,
   developer: 3,
 };
-// The IAM role that lets a principal sign in to the instance
-// (https://docs.cloud.google.com/looker/docs/looker-core-access-control). Granted to managed groups only (spec §3.1).
-const INSTANCE_USER_ROLE = 'roles/looker.instanceUser';
+// Predefined IAM roles that include `looker.instances.login`, i.e. let a principal sign in to the instance
+// (https://docs.cloud.google.com/looker/docs/looker-core-access-control). Only managed groups may hold them (spec §3.1).
+const SIGN_IN_ROLES = new Set([
+  'roles/looker.instanceUser',
+  'roles/looker.viewer',
+  'roles/looker.admin',
+]);
 
 /**
  * What the sync job read for one environment (spec §4.3 `looker-sync`).
@@ -26,6 +30,7 @@ export interface DriftSnapshot {
   groups: ReadonlyArray<{
     id: string;
     licenceTier: LicenceTier;
+    /** `since`: when the member joined (or was first seen by the sync); absent: never reported as orphaned. */
     members: ReadonlyArray<{ email: string; since?: string }>;
   }>;
   lookerUsers: ReadonlyArray<{
@@ -97,6 +102,14 @@ export function detectDrift(s: DriftSnapshot, now: number): DriftResult {
     details: Record<string, unknown> = {},
   ) => findings.push({ env: s.env, type, subjectEmail, details });
 
+  /** Removed by the plugin and not signed in since: Looker still shows the old roles until the next sign-in. */
+  const awaitingSignIn = (email: string, user: { lastLoginAt?: string }) => {
+    const removed = removedAt.get(email);
+    if (removed === undefined) return false;
+    const lastLogin = user.lastLoginAt ? Date.parse(user.lastLoginAt) : Number.NaN;
+    return Number.isNaN(lastLogin) || lastLogin < removed;
+  };
+
   for (const [email, user] of users) {
     if (
       user.isDisabled ||
@@ -106,36 +119,21 @@ export function detectDrift(s: DriftSnapshot, now: number): DriftResult {
     )
       continue;
     const granted = expected.get(email);
-    if (granted === undefined) {
-      const removed = removedAt.get(email);
-      const lastLogin = user.lastLoginAt
-        ? Date.parse(user.lastLoginAt)
-        : Number.NaN;
-      if (
-        removed !== undefined &&
-        (Number.isNaN(lastLogin) || lastLogin < removed)
-      ) {
-        pendingSignIn.push(email);
-      } else {
-        add('unmanaged_looker_user', email, {
-          effectiveTier: user.effectiveTier,
-        });
-      }
-    } else if (RANK[user.effectiveTier] > granted) {
+    const over = granted === undefined || RANK[user.effectiveTier] > granted;
+    if (!over) continue;
+    if (awaitingSignIn(email, user)) {
+      pendingSignIn.push(email);
+    } else if (granted === undefined) {
+      add('unmanaged_looker_user', email, { effectiveTier: user.effectiveTier });
+    } else {
       add('tier_mismatch', email, { effectiveTier: user.effectiveTier });
     }
   }
 
   for (const binding of s.iamBindings ?? []) {
-    if (
-      binding.role === INSTANCE_USER_ROLE &&
-      binding.member.startsWith('user:')
-    ) {
-      add(
-        'direct_iam_binding',
-        normalizeEmail(binding.member.slice('user:'.length)),
-        { role: binding.role },
-      );
+    const [kind, ...rest] = binding.member.split(':');
+    if (SIGN_IN_ROLES.has(binding.role) && kind.toLowerCase() === 'user' && rest.length) {
+      add('direct_iam_binding', normalizeEmail(rest.join(':')), { role: binding.role });
     }
   }
 
@@ -143,9 +141,15 @@ export function detectDrift(s: DriftSnapshot, now: number): DriftResult {
   for (const group of s.groups) {
     for (const member of group.members) {
       const email = normalizeEmail(member.email);
-      const old =
-        !member.since || now - Date.parse(member.since) >= s.graceDays * DAY_MS;
-      if (old && !users.get(email)?.lastLoginAt && !orphaned.has(email)) {
+      // Without a join date the grace period cannot be shown to be over: the sync passes the first-seen time.
+      const since = member.since ? Date.parse(member.since) : Number.NaN;
+      const old = !Number.isNaN(since) && now - since >= s.graceDays * DAY_MS;
+      if (
+        old &&
+        !excluded.has(email) &&
+        !users.get(email)?.lastLoginAt &&
+        !orphaned.has(email)
+      ) {
         orphaned.add(email);
         add('orphaned_group_member', email, { groupId: group.id });
       }
