@@ -20,6 +20,11 @@ export interface RequestDecisionInput {
   openRequestTargets: readonly string[];
   /** Whether a seat is free now in the group and its tier (queue engine). */
   seatAvailable: boolean;
+  /**
+   * Whether the requester may grant a seat to someone else without approval: the group manager or an admin. Default
+   * false: a request for someone else always goes to the approvers, even on a pre-approved group.
+   */
+  requesterMayActForOthers?: boolean;
 }
 
 /** @public */
@@ -61,7 +66,12 @@ export function decideRequest(input: RequestDecisionInput): RequestDecision {
   }
   const preApproved =
     group.preApproved || input.preApprovedDomains.includes(group.domain);
-  if (preApproved && !tier.requireApproval) {
+  const forSelf = normalizeEmail(input.requesterEmail) === target;
+  if (
+    preApproved &&
+    !tier.requireApproval &&
+    (forSelf || input.requesterMayActForOthers === true)
+  ) {
     return input.seatAvailable
       ? { outcome: 'provision' }
       : { outcome: 'queue' };
@@ -106,4 +116,23 @@ export function approversFor(input: {
       (email, index, all) =>
         email !== '' && !excluded.has(email) && all.indexOf(email) === index,
     );
+}
+
+/**
+ * Whether an account may receive a seat, by its e-mail domain (`lookerCoreAdmin.governance.allowedUserEmailDomains`):
+ * an exact, case-insensitive match of the part after the last `@`; no subdomain matching. An empty list allows any
+ * domain (the directory check still applies).
+ *
+ * @public
+ */
+export function isAllowedUserEmail(
+  email: string,
+  allowedDomains: readonly string[],
+): boolean {
+  const e = normalizeEmail(email);
+  const at = e.lastIndexOf('@');
+  if (at <= 0 || at === e.length - 1) return false;
+  if (allowedDomains.length === 0) return true;
+  const domain = e.slice(at + 1);
+  return allowedDomains.some(d => d.toLowerCase() === domain);
 }

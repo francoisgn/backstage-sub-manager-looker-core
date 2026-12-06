@@ -58,6 +58,9 @@ Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become 
 - Secrets only through environment variables (`${LOOKER_API_CLIENT_ID}`, `${LOOKER_API_CLIENT_SECRET}`).
 - **Stop and ask** for unit costs (contract prices), approvers, and whether group managers may approve each tier
   (`managerCanApprove`; off by default for Developer seats). A requester never approves their own request.
+- **Stop and ask** for the e-mail domains whose accounts may receive a seat (`governance.allowedUserEmailDomains`,
+  e.g. your company domains); leave it empty only if the directory alone should decide. A request for someone else
+  goes to the approvers, even on a pre-approved group, unless the group manager or an admin files it.
 
 ## Phase 3. IAM and Looker API access
 

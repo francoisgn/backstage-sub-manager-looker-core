@@ -1,4 +1,8 @@
-import { decideRequest, RequestDecisionInput } from './policy';
+import {
+  decideRequest,
+  isAllowedUserEmail,
+  RequestDecisionInput,
+} from './policy';
 import { group, tier } from './testFixtures';
 
 function input(
@@ -195,5 +199,54 @@ describe('decideRequest', () => {
       }),
     );
     expect(decision).toEqual({ outcome: 'refuse', reason: 'NO_APPROVER' });
+  });
+});
+
+describe('requests on behalf of someone else', () => {
+  const preApproved = {
+    group: group({ preApproved: true }),
+    tier: tier({ requireApproval: false }),
+  };
+
+  it('sends a request for someone else to approval, even on a pre-approved group', () => {
+    expect(
+      decideRequest(
+        input({ ...preApproved, requesterEmail: 'user-002@example.com' }),
+      ).outcome,
+    ).toBe('pending_approval');
+  });
+
+  it('lets the group manager or an admin act for a team member', () => {
+    expect(
+      decideRequest(
+        input({
+          ...preApproved,
+          requesterEmail: 'user-002@example.com',
+          requesterMayActForOthers: true,
+        }),
+      ).outcome,
+    ).toBe('provision');
+  });
+
+  it('auto-approves a request for oneself on a pre-approved group', () => {
+    expect(
+      decideRequest(
+        input({ ...preApproved, requesterEmail: 'User-001@Example.com' }),
+      ).outcome,
+    ).toBe('provision');
+  });
+});
+
+describe('isAllowedUserEmail', () => {
+  it.each([
+    ['user-001@example.com', [], true],
+    ['user-001@example.com', ['example.com'], true],
+    ['User-001@EXAMPLE.com', ['example.com'], true],
+    ['user-001@sub.example.com', ['example.com'], false],
+    ['user-001@example.com.evil.test', ['example.com'], false],
+    ['user-001@elsewhere.test', ['example.com', 'example.org'], false],
+    ['not-an-email', ['example.com'], false],
+  ] as const)('%s with %j -> %s', (email, domains, expected) => {
+    expect(isAllowedUserEmail(email, domains)).toBe(expected);
   });
 });

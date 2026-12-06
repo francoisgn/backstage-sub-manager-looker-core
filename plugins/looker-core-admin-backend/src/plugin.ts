@@ -1,7 +1,6 @@
 import {
   coreServices,
   createBackendPlugin,
-  type LoggerService,
 } from '@backstage/backend-plugin-api';
 import { catalogServiceRef } from '@backstage/plugin-catalog-node';
 import {
@@ -22,7 +21,7 @@ import { Router } from 'express';
 import { createLookerAuditLog } from './database/auditLog';
 import { LookerStore } from './database/LookerStore';
 import { migrateLatest } from './database/migrations';
-import { AccessService } from './service/AccessService';
+import { AccessService, type DirectoryActivity } from './service/AccessService';
 import { createMembershipWriter } from './service/membershipWriter';
 import { createRouter, type HealthStatus } from './service/router';
 
@@ -115,10 +114,9 @@ export const lookerCoreAdminPlugin = createBackendPlugin({
         });
         const service = new AccessService({
           store,
-          audit,
           writer,
           config: cfg,
-          isActive: isActiveFor(cfg, deps.gcpCore, logger),
+          activityOf: activityFor(cfg, deps.gcpCore),
           logger,
         });
         const identity = createUserIdentityResolver({
@@ -169,22 +167,20 @@ function groupsClientFor(
 }
 
 /**
- * Directory status for a replacement's incoming user: gcp-core's directory provider (`gcpCore.directory.mode`) unless
- * `providers.directory.mode` is `simulated` (everyone active). An unknown account or a directory error is not active.
+ * Directory activity of an account (`AccessService` decides what each outcome allows): gcp-core's directory
+ * provider (`gcpCore.directory.mode`) unless `providers.directory.mode` is `simulated` (everyone active, refused with
+ * live writes in production by the config reader). An account the directory does not know is `unknown`, never
+ * `inactive`; a lookup error propagates and the service treats it as `unknown`.
  */
-function isActiveFor(
+function activityFor(
   cfg: LookerCoreAdminConfig,
   gcpCore: GcpCoreService,
-  logger: LoggerService,
-) {
-  if (cfg.providers.directory === 'simulated') return async () => true;
+): (email: string) => Promise<DirectoryActivity> {
+  if (cfg.providers.directory === 'simulated') return async () => 'active';
   return async (email: string) => {
-    try {
-      return (await gcpCore.directory.getAccount(email))?.active;
-    } catch (e) {
-      logger.warn(`Directory lookup failed (${errorName(e)})`);
-      return undefined;
-    }
+    const account = await gcpCore.directory.getAccount(email);
+    if (!account) return 'unknown';
+    return account.active ? 'active' : 'inactive';
   };
 }
 

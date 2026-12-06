@@ -100,6 +100,11 @@ export interface Config {
       defaultApprovers?: string[];
       /** Domains whose requests are pre-approved for tiers that allow it. */
       preApprovedDomains?: string[];
+      /**
+       * E-mail domains of the accounts that may receive a seat (exact match, e.g. `example.com`). Empty or absent:
+       * any domain; the directory check (active account) applies in every case.
+       */
+      allowedUserEmailDomains?: string[];
       /** Minimum length of a request justification (spec §4.1: mandatory). Default 1, at most 2000. */
       minJustificationLength?: number;
       /** Role-scoped Google Groups managed by the plugin. */

@@ -44,6 +44,8 @@ export interface LookerCoreAdminConfig {
   governance: {
     defaultApprovers: string[];
     preApprovedDomains: string[];
+    /** E-mail domains of the accounts that may receive a seat; empty: any (the directory check still applies). */
+    allowedUserEmailDomains: string[];
     minJustificationLength: number;
     managedGroups: ManagedGroup[];
   };
@@ -149,6 +151,20 @@ const schema = z.strictObject({
     .strictObject({
       defaultApprovers: z.array(email).optional(),
       preApprovedDomains: z.array(z.string()).optional(),
+      allowedUserEmailDomains: z
+        .array(
+          z
+            .string()
+            .trim()
+            .toLowerCase()
+            .regex(
+              /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/,
+              {
+                error: 'must be a bare e-mail domain such as example.com',
+              },
+            ),
+        )
+        .optional(),
       minJustificationLength: configNumber(1, {
         int: true,
         min: 1,
@@ -416,6 +432,7 @@ export function readLookerCoreAdminConfig(
           normalizeEmail,
         ),
         preApprovedDomains: c.governance?.preApprovedDomains ?? [],
+        allowedUserEmailDomains: c.governance?.allowedUserEmailDomains ?? [],
         minJustificationLength:
           c.governance?.minJustificationLength ??
           LOOKER_CORE_ADMIN_DEFAULTS.minJustificationLength,

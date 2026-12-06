@@ -42,6 +42,12 @@ function base(): Record<string, any> {
   };
 }
 
+/** Providers that can write for real: required when an environment leaves shadow mode. */
+const live = {
+  cloudIdentity: { mode: 'google' },
+  directory: { mode: 'gcp-core' },
+};
+
 const read = (raw: unknown, production = false) =>
   readLookerCoreAdminConfig(raw, { production });
 const paths = (raw: unknown, production = false) => {
@@ -92,7 +98,7 @@ describe('readLookerCoreAdminConfig', () => {
   });
 
   it('reads dryRun as a deprecated alias of shadowMode', () => {
-    const r = read({ ...base(), dryRun: false });
+    const r = read({ ...base(), dryRun: false, providers: live });
     expect(r.configured && r.config?.shadowMode).toBe(false);
     expect(r.configured && r.warnings.join()).toContain(
       'lookerCoreAdmin.dryRun is deprecated',
@@ -132,6 +138,27 @@ describe('readLookerCoreAdminConfig', () => {
     off.environments[0].shadowMode = true;
     const r2 = read(off);
     expect(r2.configured && r2.config?.environments[0].shadowMode).toBe(true);
+  });
+
+  it('reads the allowed user e-mail domains, lowercased, any domain by default', () => {
+    const r = read(base());
+    expect(
+      r.configured && r.config?.governance.allowedUserEmailDomains,
+    ).toEqual([]);
+    const raw = base();
+    raw.governance.allowedUserEmailDomains = ['Example.COM', 'example.org'];
+    const r2 = read(raw);
+    expect(
+      r2.configured && r2.config?.governance.allowedUserEmailDomains,
+    ).toEqual(['example.com', 'example.org']);
+    raw.governance.allowedUserEmailDomains = [
+      '@example.com',
+      'https://example.com',
+    ];
+    expect(paths(raw)).toEqual([
+      'lookerCoreAdmin.governance.allowedUserEmailDomains[0]',
+      'lookerCoreAdmin.governance.allowedUserEmailDomains[1]',
+    ]);
   });
 
   it('refuses the proxy mode until it ships (ADR 0005)', () => {
@@ -343,6 +370,7 @@ describe('readLookerCoreAdminConfig', () => {
       raw.governance.minJustificationLength = v.num;
       raw.governance.managedGroups[0].preApproved = v.flag;
       raw.governance.managedGroups[0].seatCap = v.num;
+      raw.providers = live;
       return raw;
     };
 
@@ -378,7 +406,7 @@ describe('readLookerCoreAdminConfig', () => {
     );
 
     it('reads dryRun as a string too', () => {
-      const r = read({ ...base(), dryRun: 'false' });
+      const r = read({ ...base(), dryRun: 'false', providers: live });
       expect(r.configured && r.config?.shadowMode).toBe(false);
     });
 
@@ -449,6 +477,7 @@ describe('readLookerCoreAdminConfig', () => {
       .readFileSync(file, 'utf8')
       .replace(/<env-id>/g, 'env-a')
       .replace(/<([a-z-]+)-email>/g, '$1@example.com')
+      .replace(/<user-email-domain>/g, 'example.com')
       .replace(/<[^>\n]+>/g, 'placeholder')
       .replace(/\$\{[A-Z_]+\}/g, 'from-env');
     const r = read(parse(filled).lookerCoreAdmin);

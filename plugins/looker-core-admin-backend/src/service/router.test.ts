@@ -42,11 +42,23 @@ function config(): LookerCoreAdminConfig {
       environments: [
         { id: 'env-a', lookerBaseUrl: 'https://looker-a.example.test' },
       ],
+      providers: {
+        cloudIdentity: { mode: 'google' },
+        directory: { mode: 'gcp-core' },
+      },
       tiers: { viewer: { monthlyUnitCost: 30 }, developer: {} },
       governance: {
         defaultApprovers: ['approver@example.com'],
         minJustificationLength: 5,
         managedGroups: [
+          {
+            env: 'env-a',
+            domain: 'domain-gamma',
+            roleTier: 'viewer',
+            groupEmail: 'looker-gamma-viewers@example.com',
+            managerEmail: 'other-manager@example.com',
+            preApproved: true,
+          },
           {
             env: 'env-a',
             domain: 'domain-alpha',
@@ -103,6 +115,7 @@ describe.each(databases.eachSupportedId())('REST v1 on %p', databaseId => {
     const groups = createSimulatedCloudIdentityGroupsClient({
       'looker-alpha-viewers@example.com': [],
       'looker-alpha-developers@example.com': [],
+      'looker-gamma-viewers@example.com': [],
     });
     const audit = createLookerAuditLog(knex);
     const logger = mockServices.logger.mock();
@@ -115,10 +128,9 @@ describe.each(databases.eachSupportedId())('REST v1 on %p', databaseId => {
     });
     const service = new AccessService({
       store,
-      audit,
       writer,
       config: cfg,
-      isActive: async () => true,
+      activityOf: async () => 'active',
       logger,
     });
     const allowed = new Set(opts.allowed ?? ALL);
@@ -376,7 +388,15 @@ describe.each(databases.eachSupportedId())('REST v1 on %p', databaseId => {
           .get(`/api/looker-core-admin/v1/requests${query}`)
           .set(as(user))
       ).body.items?.map((r: any) => r.targetEmail);
+    // A request in a group managed by someone else.
+    await request(h.app)
+      .post('/api/looker-core-admin/v1/requests')
+      .set(as('user-003'))
+      .send(grant('env-a:looker-gamma-viewers@example.com'));
     expect(await ids('user-001')).toEqual(['user-001@example.com']);
+    expect(await ids('other-manager', '?scope=managed')).toEqual([
+      'user-003@example.com',
+    ]);
     expect(await ids('manager', '?scope=managed')).toEqual([
       'user-001@example.com',
       'user-002@example.com',
@@ -384,7 +404,7 @@ describe.each(databases.eachSupportedId())('REST v1 on %p', databaseId => {
     expect(
       await ids('approver', '?scope=managed&status=pending_approval'),
     ).toHaveLength(2);
-    expect(await ids('user-009', '?scope=all')).toHaveLength(2);
+    expect(await ids('user-009', '?scope=all')).toHaveLength(3);
     const bad = await request(h.app)
       .get('/api/looker-core-admin/v1/requests?scope=everything')
       .set(as('user-001'));
@@ -397,6 +417,25 @@ describe.each(databases.eachSupportedId())('REST v1 on %p', databaseId => {
       .get('/api/looker-core-admin/v1/requests?scope=all')
       .set(as('user-001'));
     expect(res.status).toBe(403);
+  });
+
+  it('lifts the approver check only for looker.admin.manage', async () => {
+    const h = await setup({
+      allowed: ALL.filter(p => p !== 'looker.admin.manage'),
+    });
+    const r = await request(h.app)
+      .post('/api/looker-core-admin/v1/requests')
+      .set(as('user-001'))
+      .send(grant(DEV));
+    // Developer tier: the manager is not an approver, and holds no admin permission here.
+    const res = await request(h.app)
+      .post(`/api/looker-core-admin/v1/requests/${r.body.id}/approve`)
+      .set(as('manager'))
+      .send({});
+    expect([res.status, res.body.error?.code]).toEqual([
+      403,
+      'NOT_AN_APPROVER',
+    ]);
   });
 
   it('replaces a user through POST /replacements', async () => {
@@ -533,14 +572,34 @@ describe.each(databases.eachSupportedId())('REST v1 on %p', databaseId => {
     });
   });
 
-  it('refuses writes while the database is degraded', async () => {
-    const h = await setup({ health: 'degraded' });
-    const res = await request(h.app)
-      .post('/api/looker-core-admin/v1/requests')
-      .set(as('user-001'))
-      .send(grant());
-    expect(res.status).toBe(503);
-    envelope(res.body);
-    expect(res.body.error.code).toBe('UPSTREAM_UNAVAILABLE');
-  });
+  it.each([
+    ['/v1/requests', grant()],
+    ['/v1/requests/00000000-0000-4000-8000-000000000000/approve', {}],
+    [
+      '/v1/requests/00000000-0000-4000-8000-000000000000/reject',
+      { reason: 'No' },
+    ],
+    [
+      '/v1/replacements',
+      {
+        groupId: VIEW,
+        outgoingUserEmail: 'user-001@example.com',
+        incomingUserEmail: 'user-002@example.com',
+        reason: 'Team change',
+      },
+    ],
+    ['/v1/admin/sync', undefined],
+  ] as const)(
+    'refuses POST %s while the database is degraded',
+    async (path, body) => {
+      const h = await setup({ health: 'degraded' });
+      const call = request(h.app)
+        .post(`/api/looker-core-admin${path}`)
+        .set(as('user-001'));
+      const res = await (body ? call.send(body) : call);
+      expect(res.status).toBe(503);
+      envelope(res.body);
+      expect(res.body.error.code).toBe('UPSTREAM_UNAVAILABLE');
+    },
+  );
 });

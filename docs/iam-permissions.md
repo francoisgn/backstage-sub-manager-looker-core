@@ -59,6 +59,10 @@ answers 403 with the suite error envelope.
 | `looker.admin.read` | `GET /v1/drift`, `GET /v1/audit`, `GET /v1/requests?scope=all` | |
 | `looker.admin.manage` | `POST /v1/admin/sync` | also lifts the approver and manager checks above |
 
+**Warning**: with the permission framework disabled (`permission.enabled: false`) or an allow-all policy, every
+signed-in user holds `looker.admin.manage`, which lifts the approver and manager checks: enable the framework and
+grant `looker.admin.manage` and `looker.admin.read` to the plugin administrators only.
+
 ## Group mirroring prerequisites (Google OAuth instances)
 
 Mirroring Google Groups into Looker groups needs, on the instance's OAuth client: the Cloud Identity API enabled,

@@ -9,6 +9,8 @@ import {
   type MembershipStatus,
   type RequestStatus,
 } from '@belayline/backstage-plugin-looker-core-admin-common';
+import type { AuditEntry } from '@belayline/backstage-plugin-gcp-core-common';
+import { createLookerAuditLog } from './auditLog';
 import { LOOKER_TABLES as T, SEAT_STATUSES } from './migrations';
 
 /** A state transition or an insert lost a race, or would break a uniqueness rule (HTTP 409). @public */
@@ -273,6 +275,14 @@ export class LookerStore {
   private async xactLock(name: string): Promise<void> {
     const [a, b] = advisoryLockKeys(name);
     await this.db.raw('select pg_advisory_xact_lock(?, ?)', [a, b]);
+  }
+
+  /**
+   * Appends an audit row through this store's connection: inside `transaction()`, the row commits or rolls back with
+   * the state change it records (spec §7.1, no state change without its audit row).
+   */
+  async appendAudit(entry: AuditEntry): Promise<void> {
+    await createLookerAuditLog(this.db).append(entry);
   }
 
   // --- Managed groups (registry, seeded from configuration) ---

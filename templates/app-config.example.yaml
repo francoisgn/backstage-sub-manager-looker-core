@@ -55,6 +55,8 @@ lookerCoreAdmin:
     defaultApprovers:
       - <approver-email>
     preApprovedDomains: []               # domain ids whose requests skip approval for tiers that allow it
+    allowedUserEmailDomains:             # e-mail domains that may receive a seat; [] = any (directory check applies)
+      - <user-email-domain>
     # minJustificationLength: 1          # a justification is mandatory; raise the minimum length if you want
     managedGroups:
       - env: <env-id>
