@@ -36,6 +36,7 @@ const ms = (iso: string | undefined) => (iso ? Date.parse(iso) : Number.NaN);
 
 /**
  * Notice-before-reclaim decision for one seat (pure, `now` in milliseconds). Rules:
+ * - idle days run from the latest of sign-in, query and this seat's provisioning;
  * - a departed user is reclaimed at once (spec: "0 days on employee departure");
  * - no policy for the tier: nothing; inside the grace period after provisioning: nothing;
  * - activity after a warning resets the warnings;
@@ -55,8 +56,9 @@ export function evaluateInactivity(
   const activity = [ms(seat.lastLoginAt), ms(seat.lastQueryAt)].filter(
     t => !Number.isNaN(t),
   );
-  const lastActivity =
-    activity.length > 0 ? Math.max(...activity) : ms(seat.provisionedAt);
+  // Activity before this seat was provisioned (an earlier seat, re-granted later) never shortens the notice.
+  const lastActivity = Math.max(ms(seat.provisionedAt), ...activity);
+  const lastRealActivity = activity.length > 0 ? Math.max(...activity) : Number.NaN;
   const idleDays = Math.max(0, Math.floor((now - lastActivity) / DAY_MS));
   const decide = (action: InactivityAction) => ({ action, idleDays });
 
@@ -70,8 +72,7 @@ export function evaluateInactivity(
   );
   if (
     warnings.length > 0 &&
-    activity.length > 0 &&
-    lastActivity > Math.min(...warnings)
+    lastRealActivity > Math.min(...warnings)
   ) {
     return decide('reset_warnings');
   }

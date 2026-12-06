@@ -116,9 +116,39 @@ describe('evaluateInactivity', () => {
     ).toEqual({ action: 'reset_warnings', idleDays: 2 });
   });
 
+  it('counts idle days from the provisioning of this seat when the last activity is older (re-granted seat)', () => {
+    // Promoted from the waitlist 15 days ago; Looker still remembers a sign-in from 100 days ago.
+    const regranted = seat({ provisionedAt: daysAgo(15), lastLoginAt: daysAgo(100) });
+    expect(evaluateInactivity(regranted, POLICY, NOW)).toEqual({ action: 'none', idleDays: 15 });
+    expect(evaluateInactivity(regranted, POLICY, NOW + 15 * DAY)).toEqual({
+      action: 'warn1',
+      idleDays: 30,
+    });
+  });
+
+  it('reclaims a departed user even in a tier without policy', () => {
+    expect(evaluateInactivity(seat({ departed: true }), undefined, NOW)).toEqual({
+      action: 'reclaim',
+      idleDays: 200,
+    });
+  });
+
+  it('does not reset warnings without any activity, nor for activity older than the warning', () => {
+    expect(
+      evaluateInactivity(seat({ provisionedAt: daysAgo(200), warn1SentAt: daysAgo(20) }), POLICY, NOW),
+    ).toEqual({ action: 'warn2', idleDays: 200 });
+    expect(
+      evaluateInactivity(seat({ lastLoginAt: daysAgo(40), warn1SentAt: daysAgo(10) }), POLICY, NOW),
+    ).toEqual({ action: 'none', idleDays: 40 });
+  });
+
   it('does nothing for a tier without policy', () => {
     expect(
-      evaluateInactivity(seat({ lastLoginAt: daysAgo(400) }), undefined, NOW),
+      evaluateInactivity(
+        seat({ provisionedAt: daysAgo(500), lastLoginAt: daysAgo(400) }),
+        undefined,
+        NOW,
+      ),
     ).toEqual({ action: 'none', idleDays: 400 });
   });
 
