@@ -31,9 +31,16 @@ export interface SeatAvailability {
 
 const capOf = (cap: number | undefined) => (cap && cap > 0 ? cap : null);
 
+/** Creation time; an unreadable one sorts after every dated request, so it can never jump the queue. */
+const createdAt = (r: QueuedRequest) => {
+  const t = Date.parse(r.createdAt);
+  return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
+};
+
 function fifo(a: QueuedRequest, b: QueuedRequest): number {
-  const t = Date.parse(a.createdAt) - Date.parse(b.createdAt);
-  if (t !== 0) return t;
+  const ta = createdAt(a);
+  const tb = createdAt(b);
+  if (ta !== tb) return ta < tb ? -1 : 1;
   if (a.requestId === b.requestId) return 0;
   return a.requestId < b.requestId ? -1 : 1;
 }

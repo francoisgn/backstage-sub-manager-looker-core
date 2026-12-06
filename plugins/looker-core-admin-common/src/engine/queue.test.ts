@@ -95,6 +95,18 @@ describe('planPromotions', () => {
     expect(planPromotions(s)).toEqual(['t1']);
   });
 
+  it('never lets a request with an unreadable creation time jump ahead of a dated one', () => {
+    const s = state({
+      activeSeats: seat('gA', 1),
+      queue: [
+        { requestId: 'a0', groupId: 'gA', createdAt: 'not-a-date' },
+        q('t2', 'gA', 2),
+      ],
+    });
+    expect(planPromotions(s)).toEqual(['t2']);
+    expect(computeQueuePositions(s.queue)).toEqual({ t2: 1, a0: 2 });
+  });
+
   it('does not promote across groups', () => {
     const s = state({ activeSeats: seat('gA', 1), queue: [q('b1', 'gB', 1)] });
     expect(
