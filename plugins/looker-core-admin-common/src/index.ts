@@ -5,3 +5,5 @@
  */
 export * from './constants';
 export * from './permissions';
+export * from './model/types';
+export * from './engine';

@@ -1,0 +1,104 @@
+/**
+ * Domain types shared by the engines, the backend and the frontend (spec §3, §5.1). Pure data, no behaviour.
+ */
+
+/**
+ * The three Looker (Google Cloud core) user types (ADR 0002 fact 1,
+ * https://docs.cloud.google.com/looker/docs/looker-core-edition-types).
+ *
+ * @public
+ */
+export type LicenceTier = 'developer' | 'standard' | 'viewer';
+
+/** @public */
+export const LICENCE_TIERS: readonly LicenceTier[] = [
+  'developer',
+  'standard',
+  'viewer',
+];
+
+/**
+ * Notice-before-reclaim policy of a tier (spec §4.3), in days.
+ *
+ * @public
+ */
+export interface InactivityPolicy {
+  graceDays: number;
+  warn1Days: number;
+  warn2Days: number;
+  reclaimDays: number;
+}
+
+/**
+ * A configured tier: a governance label (its id) counted and priced as a Looker licence tier.
+ *
+ * @public
+ */
+export interface TierPolicy {
+  id: string;
+  displayName: string;
+  licenceTier: LicenceTier;
+  monthlyUnitCost?: number;
+  globalSeatCap?: number;
+  requireApproval: boolean;
+  inactivityPolicy?: InactivityPolicy;
+}
+
+/**
+ * A role-scoped Google Group managed by the plugin (spec §5.1 `managed_groups`).
+ *
+ * @public
+ */
+export interface ManagedGroup {
+  id: string;
+  env: string;
+  domain: string;
+  costCenter?: string;
+  catalogEntityRef?: string;
+  roleTier: string;
+  groupEmail: string;
+  managerEmail?: string;
+  preApproved: boolean;
+  seatCap?: number;
+  active: boolean;
+}
+
+/**
+ * Lifecycle of an access request (spec §5.1 `access_requests.status`).
+ *
+ * @public
+ */
+export type RequestStatus =
+  | 'pending_approval'
+  | 'queued'
+  | 'approved'
+  | 'rejected'
+  | 'provisioned'
+  | 'revoked';
+
+/**
+ * Lifecycle of a seat (spec §5.1 `memberships.status`).
+ *
+ * @public
+ */
+export type MembershipStatus =
+  | 'active'
+  | 'idle_warned'
+  | 'departed'
+  | 'reclaimed';
+
+/**
+ * Kinds of governance anomalies (spec §5.1 `drift_findings.finding_type`, plus `tier_mismatch`, ADR 0002).
+ *
+ * @public
+ */
+export type DriftFindingType =
+  | 'unmanaged_looker_user'
+  | 'direct_iam_binding'
+  | 'orphaned_group_member'
+  | 'tier_mismatch';
+
+/** Lowercases and trims an e-mail, the identity key of the suite (SUITE.md §5). @public */
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
