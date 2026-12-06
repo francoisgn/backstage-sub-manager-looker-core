@@ -1,0 +1,128 @@
+export interface Config {
+  /**
+   * Configuration of looker-core-admin (spec §6, ADR 0003). The only configuration root of the plugin. Without this
+   * section the plugin starts, logs one warning and serves only `GET /v1/health`.
+   *
+   * Merging config files: objects merge deeply; a list (`environments`, `managedGroups`, ...) from a later file
+   * replaces the whole list of an earlier one, so define a list in one file only.
+   */
+  lookerCoreAdmin?: {
+    /**
+     * `native`: this backend runs the logic (default). `proxy`: the frontend and Scaffolder actions talk to an external
+     * control plane through the same REST contract (ADR 0005, not implemented yet: refused at start).
+     * @default "native"
+     */
+    mode?: 'native' | 'proxy';
+
+    /**
+     * Shadow mode (SUITE.md §5): when true, no external write happens (Cloud Identity membership changes,
+     * reclamation); each skipped write is logged and audited as `shadow_skip`. Keep it true until the drift and idle
+     * reports have been checked against reality.
+     * @default true
+     */
+    shadowMode?: boolean;
+
+    /**
+     * Deprecated alias of `shadowMode`, kept for configurations written from the original specification (ADR 0003).
+     * Setting both to different values is a configuration error.
+     * @deprecated use shadowMode
+     */
+    dryRun?: boolean;
+
+    /** Looker (Google Cloud core) instances, one per environment. */
+    environments?: Array<{
+      /** Opaque environment id used in URLs and records (for example `dev`, `prod`). Lowercase, unique. */
+      id: string;
+      /** Display name. */
+      name?: string;
+      /** Google Cloud project that holds the instance (IAM drift check). */
+      gcpProjectId?: string;
+      /** HTTPS base URL of the instance, without `/api`. Placeholder domains are refused in production. */
+      lookerBaseUrl: string;
+      /** Per-environment shadow mode; overrides the global value only towards more safety when the global is true. */
+      shadowMode?: boolean;
+      /** Looker API 4.0 credentials of a read-only API user (spec §4.2, docs/iam-permissions.md). */
+      lookerApi?: {
+        /** API client id. Read it from an environment variable: `${LOOKER_<ENV>_API_CLIENT_ID}`. */
+        clientId: string;
+        /**
+         * API client secret. Read it from an environment variable.
+         * @visibility secret
+         */
+        clientSecret: string;
+      };
+    }>;
+
+    /**
+     * Licence tiers, keyed by tier id. The official Looker (Google Cloud core) user types are `developer`,
+     * `standard` and `viewer` (ADR 0002); other ids are allowed for adopter-specific tiers.
+     */
+    tiers?: {
+      [tierId: string]: {
+        /** Display name. */
+        displayName?: string;
+        /** Monthly unit cost used for cost estimates only (FinOps chargeback); no currency conversion. */
+        monthlyUnitCost?: number;
+        /** Optional global seat cap of the tier, across all managed groups. */
+        globalSeatCap?: number;
+        /** Whether a grant of this tier needs a business approver (unless the group is pre-approved). */
+        requireApproval?: boolean;
+        /** Notice-before-reclaim policy (spec §4.3). Absent: no inactivity reclamation for this tier. */
+        inactivityPolicy?: {
+          /** Days after provisioning during which a user is never warned. */
+          graceDays?: number;
+          /** Idle days before the first reminder. */
+          warn1Days: number;
+          /** Idle days before the final warning (user and group manager). */
+          warn2Days: number;
+          /** Idle days before reclamation. */
+          reclaimDays: number;
+        };
+      };
+    };
+
+    /** Approval policy and registry of managed groups. */
+    governance?: {
+      /** Business approvers used when a request needs approval. */
+      defaultApprovers?: string[];
+      /** Domains whose requests are pre-approved for tiers that allow it. */
+      preApprovedDomains?: string[];
+      /** Role-scoped Google Groups managed by the plugin. */
+      managedGroups?: Array<{
+        env: string;
+        domain: string;
+        costCenter?: string;
+        catalogEntityRef?: string;
+        roleTier: string;
+        groupEmail: string;
+        managerEmail?: string;
+        preApproved?: boolean;
+        seatCap?: number;
+      }>;
+    };
+
+    /** Schedules of the lifecycle jobs (cron, UTC). */
+    schedule?: {
+      /** @default "0 *\/3 * * *" */
+      syncCron?: string;
+      /** @default "0 6 * * *" */
+      activityCron?: string;
+    };
+
+    /** External dependencies: real or simulated (SUITE.md §5, simulators). */
+    providers?: {
+      cloudIdentity?: {
+        /** `google` (through gcp-core) or `simulated`. `mock` is accepted as an alias of `simulated`. */
+        mode?: 'google' | 'simulated' | 'mock';
+      };
+      lookerApi?: {
+        /** `live` or `simulated`. `mock` is accepted as an alias of `simulated`. */
+        mode?: 'live' | 'simulated' | 'mock';
+      };
+      directory?: {
+        /** `catalog`, `gcp-core` (DirectoryProvider of gcp-core) or `simulated`. */
+        mode?: 'catalog' | 'gcp-core' | 'simulated' | 'mock';
+      };
+    };
+  };
+}

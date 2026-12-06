@@ -1,0 +1,13 @@
+backstage-looker-core-admin (repository backstage-sub-manager-looker-core)
+Copyright 2026 The backstage-looker-core-admin authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party and vendored material
+- `.harness/` (the vendored Belayline agentic harness: docs, scripts, hooks, templates) is distributed under its own
+  MIT licence, kept unchanged in `.harness/LICENSE`. It is development tooling for this repository and is not part
+  of the plugin packages.
+- `scripts/genericity-check.py` and its tests are adapted from the suite's reference repository
+  backstage-apigeeX-explorer (Apache-2.0, same authors).
+- Looker and Google Cloud are products and trademarks of Google LLC; Backstage is a project of the Cloud Native
+  Computing Foundation. This project is independent and not affiliated with or endorsed by either.

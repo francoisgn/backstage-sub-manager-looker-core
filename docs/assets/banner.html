@@ -1,0 +1,46 @@
+<!doctype html><html lang="en"><head>
+<!-- Source of docs/assets/banner.png. Render with Playwright at deviceScaleFactor 1, viewport 1280x320. Suite identity
+     (SUITE.md §8): background #121417, text #E6E6E6, suite accent #9BF0E1, plugin accent #4285F4, Roboto. No logo or
+     brand mark of Backstage, Google or Looker; product names used nominatively. -->
+<meta charset="utf-8"><title>README banner (1280x320)</title>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Roboto,"Helvetica Neue",Arial,sans-serif;background:#121417;color:#E6E6E6;position:relative;overflow:hidden}
+.mono{font-family:"Roboto Mono",ui-monospace,monospace}
+.bg{position:absolute;inset:0;background:radial-gradient(460px 300px at 1000px 160px,rgba(66,133,244,.38),transparent 70%),radial-gradient(360px 220px at 1240px 20px,rgba(155,240,225,.18),transparent 70%)}
+.grid{position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.04) 1px,transparent 1px);background-size:40px 40px;-webkit-mask-image:linear-gradient(90deg,transparent 40%,#000 80%)}
+.eyebrow{font-size:22px;font-weight:500;color:#9BF0E1}
+h1{font-weight:900;letter-spacing:-2px;line-height:1}
+h1 em{font-style:normal;color:#4285F4}
+.q{color:#E6E6E6}
+.chip{display:inline-flex;align-items:center;gap:10px;font-weight:700;padding:9px 18px;border-radius:9999px;background:rgba(38,38,38,.9);border:2px solid #525252;white-space:nowrap}
+.chip i{width:14px;height:14px;border-radius:4px;display:inline-block;background:#4285F4}
+.tiers{position:absolute;display:flex;flex-direction:column;gap:14px}
+.tier{display:flex;align-items:center;gap:16px;background:#1c1f24;border:1px solid #2f343c;border-radius:12px;padding:12px 18px;box-shadow:0 20px 40px rgba(0,0,0,.4)}
+.tier b{font-size:22px;width:130px}
+.seats{display:flex;gap:6px}
+.seats span{width:22px;height:22px;border-radius:6px;background:#4285F4}
+.seats span.idle{background:transparent;border:2px dashed #9AA0A6}
+.seats span.q{background:transparent;border:2px solid #F29900}
+.tier small{white-space:nowrap;font-size:16px;color:#9AA0A6;font-family:"Roboto Mono",monospace}
+html,body{width:1280px;height:320px}
+.txt{position:absolute;left:56px;top:0;bottom:0;width:720px;display:flex;flex-direction:column;justify-content:center;gap:14px;z-index:2}
+h1{font-size:64px}
+.q{font-size:24px;line-height:1.3}
+.chips{display:flex;gap:10px}.chip{font-size:18px}
+.tiers{left:800px;top:44px}
+</style></head><body>
+<div class="bg"></div><div class="grid"></div>
+<div class="txt">
+  <div class="eyebrow">Open-source plug-in for Backstage · Belayline GCP suite</div>
+  <h1>Looker Core <em>admin</em></h1>
+  <div class="q">Self-service access, seat tiers and FinOps for Looker (Google Cloud core), governed by Google Groups.</div>
+  <div class="chips"><span class="chip"><i></i>Scaffolder requests</span><span class="chip"><i></i>FIFO waitlist</span><span class="chip"><i></i>Idle seat reclaim</span></div>
+</div>
+<div class="tiers">
+  <div class="tier"><b>Developer</b><div class="seats"><span></span><span></span><span class="idle"></span><span class="q"></span></div><small>3/3 · 1 queued</small></div>
+  <div class="tier"><b>Standard</b><div class="seats"><span></span><span></span><span></span><span class="idle"></span><span></span></div><small>5/8</small></div>
+  <div class="tier"><b>Viewer</b><div class="seats"><span></span><span></span><span></span><span></span><span class="idle"></span><span class="idle"></span></div><small>6/20 · 2 idle</small></div>
+</div>
+</body></html>

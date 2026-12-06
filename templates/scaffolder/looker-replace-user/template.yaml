@@ -1,0 +1,46 @@
+# Scaffolder template: atomic swap of a user in a managed group (spec §4.1). The seat moves from the outgoing user to
+# the incoming one without going through the waitlist (POST /api/looker-core-admin/v1/replacements).
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: looker-replace-user
+  title: Replace a Looker Core user
+  description: Give a team's Looker (Google Cloud core) seat to another person, atomically.
+  tags: [looker, access, self-service]
+spec:
+  owner: group:default/<platform-team>
+  type: service
+  parameters:
+    - title: Replacement
+      required: [groupId, outgoingUserEmail, incomingUserEmail, reason]
+      properties:
+        groupId:
+          title: Managed group
+          type: string
+          description: Managed group id (shown on the Looker tab of the team's catalog page).
+        outgoingUserEmail:
+          title: Outgoing user
+          type: string
+          format: email
+        incomingUserEmail:
+          title: Incoming user
+          type: string
+          format: email
+        reason:
+          title: Reason
+          type: string
+          ui:widget: textarea
+          minLength: 10
+  steps:
+    - id: replace
+      name: Replace the user
+      action: looker-core:access:replace-user
+      input:
+        groupId: ${{ parameters.groupId }}
+        outgoingUserEmail: ${{ parameters.outgoingUserEmail }}
+        incomingUserEmail: ${{ parameters.incomingUserEmail }}
+        reason: ${{ parameters.reason }}
+  output:
+    text:
+      - title: Replacement
+        content: 'Status: ${{ steps.replace.output.status }}'

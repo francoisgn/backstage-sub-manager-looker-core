@@ -1,0 +1,22 @@
+# Example catalog entities annotated for looker-core-admin (spec §4.4). Placeholders only.
+apiVersion: backstage.io/v1alpha1
+kind: Group
+metadata:
+  name: <team-name>
+  annotations:
+    # Comma-separated managed group e-mails shown on this entity's Looker tab.
+    looker-core.io/managed-groups: <looker-domain-viewers-group-email>
+    # Or a domain id of lookerCoreAdmin.governance.managedGroups[].domain.
+    looker-core.io/domain: <domain-id>
+spec:
+  type: team
+  children: []
+---
+apiVersion: backstage.io/v1alpha1
+kind: Domain
+metadata:
+  name: <domain-id>
+  annotations:
+    looker-core.io/domain: <domain-id>
+spec:
+  owner: group:default/<team-name>

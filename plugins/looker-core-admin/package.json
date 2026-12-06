@@ -1,0 +1,61 @@
+{
+  "name": "@belayline/backstage-plugin-looker-core-admin",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "description": "Frontend of the looker-core-admin plugin: self-service, approvals, FinOps dashboard, catalog entity tab",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "package.json": [
+        "package.json"
+      ]
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/francoisgn/backstage-sub-manager-looker-core",
+    "directory": "plugins/looker-core-admin"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "backstage": {
+    "role": "frontend-plugin",
+    "pluginId": "looker-core-admin",
+    "pluginPackages": [
+      "@belayline/backstage-plugin-looker-core-admin",
+      "@belayline/backstage-plugin-looker-core-admin-backend",
+      "@belayline/backstage-plugin-looker-core-admin-common",
+      "@belayline/backstage-plugin-scaffolder-backend-module-looker-core-admin"
+    ]
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "backstage-cli package build",
+    "lint": "backstage-cli package lint",
+    "test": "backstage-cli package test",
+    "clean": "backstage-cli package clean"
+  },
+  "dependencies": {
+    "@backstage/frontend-plugin-api": "^1.0.0",
+    "@belayline/backstage-plugin-looker-core-admin-common": "workspace:^"
+  },
+  "peerDependencies": {
+    "react": "^18.0.0",
+    "react-dom": "^18.0.0",
+    "react-router-dom": "^6.30.2 || ^7.18.3"
+  },
+  "devDependencies": {
+    "@backstage/cli": "^0.36.8",
+    "eslint": "^8.57.1",
+    "react": "^18.0.2",
+    "react-dom": "^18.0.2",
+    "react-router-dom": "^7.18.6"
+  }
+}

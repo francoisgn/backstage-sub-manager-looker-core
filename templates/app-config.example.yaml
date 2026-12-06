@@ -1,0 +1,78 @@
+# looker-core-admin: annotated example configuration (public contract, ADR 0004).
+# Every adopter value is a placeholder; technical tunables show their default. Copy the section into your own
+# app-config (in your repository, GitOps) and override. Schema: plugins/looker-core-admin-backend/config.d.ts.
+lookerCoreAdmin:
+  # 'native': this backend runs the logic. 'proxy' (external control plane, ADR 0005) is refused at start for now.
+  mode: native
+  # Shadow mode (SUITE.md §5): no Cloud Identity write, no reclamation; skipped writes are audited `shadow_skip`.
+  # Keep true until the seat, drift and idle reports match reality. `dryRun` is accepted as a deprecated alias.
+  shadowMode: true
+
+  environments:
+    - id: <env-id>                       # opaque id, lowercase, e.g. the name of your stage
+      name: <environment display name>
+      gcpProjectId: <gcp-project-id>     # project of the Looker (Google Cloud core) instance (IAM drift check)
+      lookerBaseUrl: https://<looker-instance-host>   # HTTPS; placeholder domains are refused in production
+      # shadowMode: true                 # per-environment override (can only add safety)
+      lookerApi:                         # read-only API user (docs/iam-permissions.md), secrets from env vars
+        clientId: ${LOOKER_API_CLIENT_ID}
+        clientSecret: ${LOOKER_API_CLIENT_SECRET}
+
+  # Licence tiers. Official Looker (Google Cloud core) user types: developer, standard, viewer (ADR 0002).
+  # monthlyUnitCost is for estimates only: put your contract's price, in your currency.
+  tiers:
+    developer:
+      displayName: Looker Developer
+      monthlyUnitCost: 0
+      # globalSeatCap: <number>
+      requireApproval: true
+      inactivityPolicy:
+        graceDays: 14
+        warn1Days: 30
+        warn2Days: 45
+        reclaimDays: 60
+    standard:
+      displayName: Looker Standard
+      monthlyUnitCost: 0
+      requireApproval: false
+      inactivityPolicy:
+        graceDays: 14
+        warn1Days: 30
+        warn2Days: 45
+        reclaimDays: 60
+    viewer:
+      displayName: Looker Viewer
+      monthlyUnitCost: 0
+      requireApproval: false
+      inactivityPolicy:
+        graceDays: 14
+        warn1Days: 45
+        warn2Days: 60
+        reclaimDays: 90
+
+  governance:
+    defaultApprovers:
+      - <approver-email>
+    preApprovedDomains: []               # domain ids whose requests skip approval for tiers that allow it
+    managedGroups:
+      - env: <env-id>
+        domain: <domain-id>
+        costCenter: <cost-center>
+        catalogEntityRef: group:default/<team-name>
+        roleTier: viewer
+        groupEmail: <looker-domain-viewers-group-email>
+        managerEmail: <group-manager-email>
+        preApproved: false
+        seatCap: 0                       # 0 or absent: no cap
+
+  schedule:
+    syncCron: '0 */3 * * *'              # looker-sync
+    activityCron: '0 6 * * *'            # looker-activity
+
+  providers:
+    cloudIdentity:
+      mode: simulated                    # 'google' (through gcp-core) once IAM is granted
+    lookerApi:
+      mode: simulated                    # 'live' once the API user exists
+    directory:
+      mode: simulated                    # 'catalog' or 'gcp-core'

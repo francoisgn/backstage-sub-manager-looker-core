@@ -1,0 +1,10 @@
+[
+  { "name": "area: frontend", "color": "1d76db", "axis": "area", "description": "plugins/looker-core-admin (Backstage frontend plugin)" },
+  { "name": "area: backend", "color": "1d76db", "axis": "area", "description": "plugins/looker-core-admin-backend (New Backend System)" },
+  { "name": "area: common", "color": "1d76db", "axis": "area", "description": "plugins/looker-core-admin-common (contracts, permissions, pure engines)" },
+  { "name": "area: scaffolder", "color": "1d76db", "axis": "area", "description": "plugins/scaffolder-backend-module-looker-core-admin and the Scaffolder templates" },
+  { "name": "area: templates", "color": "1d76db", "axis": "area", "description": "templates/ (adopter config, wiring, Terraform, CI)" },
+  { "name": "area: docs", "color": "1d76db", "axis": "area", "description": "HOW_TO_INTEGRATE.md, docs/, README" },
+  { "name": "area: ci", "color": "1d76db", "axis": "area", "description": ".github/workflows, scripts/local-check.sh, dependabot" },
+  { "name": "fork-change", "color": "5319e7", "axis": "tracking", "description": "Change made in a fork, reported upstream for triage and possible backport (AGENTS.md)" }
+]

@@ -1,0 +1,50 @@
+# IAM and Looker permissions
+
+Every permission the plugin needs, why, and on which resource (SUITE.md §6, public contract). Least privilege: the
+plugin never needs a Looker admin, a Google Workspace super admin or a domain-wide delegation. Facts and sources:
+[ADR 0002](adr/0002-looker-and-google-data-access.md). Terraform: [`templates/terraform/`](../templates/terraform/).
+
+## Identities
+
+| Identity | What it is | Credentials |
+|---|---|---|
+| Backend service account | The runtime identity of the Backstage backend (`<service-account>@<gcp-project-id>.iam.gserviceaccount.com`) | ADC or Workload Identity Federation; no key file |
+| Looker API user | A read-only service account **inside** the Looker instance, with API credentials | `clientId` / `clientSecret` from environment variables, `@visibility secret` |
+| Managed Google Groups | One group per domain, environment and tier; members get the Looker access | none (they are principals) |
+| Deployer | The CI identity that applies `templates/terraform/` | WIF bound to one protected branch |
+
+## Google Cloud
+
+| Permission or role | Granted to | On | Why | Mode |
+|---|---|---|---|---|
+| `roles/looker.instanceUser` | each managed group | the Looker project | members can sign in ([access control](https://docs.cloud.google.com/looker/docs/looker-core-access-control)) | set once by Terraform |
+| `resourcemanager.projects.getIamPolicy` (custom role) | backend service account | the Looker project | detect direct user bindings (drift) | read |
+| Cloud Identity group role `MANAGER` | backend service account | each managed group only | add and remove members (grant, replace, reclaim) through the `gcp-core` groups client | write, behind shadow mode |
+
+The exact Cloud Identity Groups API rights of a service account that is a group manager are owned by `gcp-core`
+(its `docs/iam-permissions.md`); this plugin needs nothing beyond what that client documents.
+
+## Looker (inside the instance)
+
+The API user is a Looker service account (the only accounts that can be created in a Looker (Google Cloud core)
+instance, [user management](https://docs.cloud.google.com/looker/docs/looker-core-user-management)) with one custom
+role:
+
+| Permission | Why | Source |
+|---|---|---|
+| `see_users` | list users with their roles and groups (`GET /api/4.0/users`) | [roles](https://docs.cloud.google.com/looker/docs/admin-panel-users-roles) |
+| `see_system_activity` | last sign-in and query activity from the System Activity Explores | same |
+| `access_data` on the `system__activity` model set | run the activity query (`POST /api/4.0/queries/run/json`) | same |
+
+Open questions (issue `status: needs-decision`): whether `GET /groups` and `GET /roles` with permission sets need
+more than `see_users`, and the System Activity field names on Looker (Google Cloud core). Note: with
+`see_users` and `see_system_activity` the API user itself is classified as a **Standard** user (same page, section
+"Permissions and Looker licenses"): count one Standard licence for it.
+
+## Group mirroring prerequisites (Google OAuth instances)
+
+Mirroring Google Groups into Looker groups needs, on the instance's OAuth client: the Cloud Identity API enabled,
+the scope `https://www.googleapis.com/auth/cloud-identity.groups.readonly`, "Who can view members" set to group
+members on each managed group, and the Mirror Google Groups toggle on
+([Use Google OAuth](https://docs.cloud.google.com/looker/docs/looker-core-manage-users)). Only direct memberships
+count, and they are read at each user's next sign-in.

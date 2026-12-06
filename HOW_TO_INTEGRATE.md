@@ -1,0 +1,85 @@
+# How to integrate backstage-looker-core-admin into your Backstage
+
+The playbook a human or a coding agent follows **in the adopter's Backstage repository** (SUITE.md §6, public
+contract). Each phase lists what to inspect, what to produce, and **what to stop and ask the operator about**. Never
+guess a project id, a group address, a service account or a permission; never write a credential in a file, a PR or
+a log.
+
+Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become executable as the lots ship
+([docs/LOTS.md](docs/LOTS.md)).
+
+## Overview
+
+1. Inspect (instances, authentication, groups, Backstage, catalog, CI).
+2. Configure (`templates/app-config.example.yaml`, shadow mode on).
+3. Grant IAM and Looker API access (`templates/terraform/`, `docs/iam-permissions.md`).
+4. Wire the packages (`templates/backend-wiring.ts`, `templates/frontend-wiring.tsx`).
+5. Register the Scaffolder templates (`templates/scaffolder/`).
+6. Verify in shadow mode, then switch writes on.
+7. Report upstream.
+
+## Phase 1. Inspect
+
+### 1.1 Looker (Google Cloud core) instances
+
+- List the instances and their projects (one `environments[]` entry each): id, display name, project, HTTPS URL.
+- Authentication method of each instance: Google OAuth, Workforce Identity Federation or SAML/OIDC. Group
+  mirroring is documented for Google OAuth ([docs/iam-permissions.md](docs/iam-permissions.md)).
+- **Stop and ask** if an instance does not use Google OAuth: the group-driven model may not apply (ADR 0002, open
+  question 3).
+
+### 1.2 Google Groups
+
+- Is there already one group per domain and tier? Who manages them? Are any users bound directly with
+  `roles/looker.instanceUser` (they will show as drift)?
+- **Stop and ask** for the list of managed groups, their managers and seat caps; never create groups on your own.
+
+### 1.3 Backstage
+
+- Backstage release (`backstage.json`), New Backend System in use, PostgreSQL as the database (required), permission
+  framework enabled, Scaffolder installed.
+- **Stop and ask** if the backend still uses the legacy system: this plugin supports the New Backend System only.
+
+### 1.4 Catalog
+
+- How teams and domains are modelled (`Group`, `Domain`); where to put the `looker-core.io/managed-groups` or
+  `looker-core.io/domain` annotations (`templates/catalog-entities.example.yaml`).
+
+### 1.5 CI platform
+
+- GitHub Actions or GitLab CI; whether Workload Identity Federation is set up for the deployer.
+
+## Phase 2. Configure
+
+- Copy the `lookerCoreAdmin` section of `templates/app-config.example.yaml` into your app-config, keep
+  `shadowMode: true` and `providers.*.mode: simulated` first, then switch each provider on as its access exists.
+- Secrets only through environment variables (`${LOOKER_API_CLIENT_ID}`, `${LOOKER_API_CLIENT_SECRET}`).
+- **Stop and ask** for unit costs (contract prices) and approvers.
+
+## Phase 3. IAM and Looker API access
+
+- Apply `templates/terraform/` with the CI templates (`templates/ci/github/` or `templates/ci/gitlab/`), keyless.
+- In each Looker instance, create the read-only API service account and its role
+  ([docs/iam-permissions.md](docs/iam-permissions.md)).
+- **Stop and ask** before granting anything broader than that document lists.
+
+## Phase 4. Wire the packages
+
+Follow `templates/backend-wiring.ts` and `templates/frontend-wiring.tsx`.
+
+## Phase 5. Register the Scaffolder templates
+
+Register `templates/scaffolder/*/template.yaml` as catalog locations, and set `spec.owner`.
+
+## Phase 6. Verify
+
+- `GET /api/looker-core-admin/v1/health` answers `{ "status": "ok" }`.
+- In shadow mode, compare the seat counts, drift findings and idle lists with Looker's Users page; only then set
+  `shadowMode: false`.
+
+## Phase 7. Report upstream
+
+**Upstream first** (SUITE.md §7): every problem, missing hook or hard-coded value met while integrating is reported
+in this repository (Fork change, bug or feature form) **before** any local patch. A local patch without an upstream
+issue is a defect of the integration. Keep the report public-safe (no company name, project id, group address or
+URL).

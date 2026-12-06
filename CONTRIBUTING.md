@@ -1,0 +1,123 @@
+# Contributing
+
+Humans and coding agents follow the same path. The agents' rules are in [AGENTS.md](AGENTS.md) and `CLAUDE.md`; this
+file is the way in for everyone. The project is **pre-alpha**: the code is built in lots, see
+[docs/LOTS.md](docs/LOTS.md).
+
+## In short
+
+1. **An issue first**: look for a duplicate, then describe the intent (what the user gets, the error
+   cases, the definition of done) with one of the forms (bug, feature, task or lot, feedback, fork change). A small
+   fix can do without one (`Direct-PR: <reason>` in the PR).
+2. **Claim the issue**: a comment whose first line is `/claim <agent-id>` (a human: your handle), followed by a 3 to
+   5 bullet plan. Do not take over an issue that is already claimed.
+3. **A branch** `<type>/<short-name>` (`lot`, `fix`, `feat`, `chore`, `docs`) from the up-to-date `master`; atomic
+   commits, one per issue. `master` is the only long-lived branch.
+4. **Local checks before pushing**:
+   ```bash
+   bash scripts/local-check.sh          # same steps as .github/workflows/ci.yml; INCOMPLETE means a tool is missing
+   bash scripts/local-check.sh --quick  # only the steps whose paths changed
+   ```
+   The Node step needs Node `^24.15.0 || ^26.13.0` (`engines` in `package.json`, set by the Backstage release pinned in
+   `backstage.json`): `yarn install --immutable && yarn tsc && yarn lint && yarn test --coverage && yarn build && yarn check:generated`,
+   from the root.
+   Yarn 4 does not enforce `engines`, so the root `preinstall` runs `scripts/check-node-version.cjs`; on an unsupported
+   Node `yarn install` fails and prints its message in the terminal (`enableInlineBuilds: true` in `.yarnrc.yml`).
+   The message comes after the dependency build output, just above the `YN0009` line.
+   `node scripts/check-node-version.cjs` runs the same check alone (`local-check.sh` runs it before the install).
+
+   The checks, in the order `.github/workflows/ci.yml` runs them (two Linux jobs, nothing on a draft; every step runs
+   even if a previous one failed, so one run reports every finding; `local-check.sh` replays them and prints
+   OK, FAILED or INCOMPLETE):
+
+   | Job | Checks |
+   |---|---|
+   | `Repository checks` | markdownlint, actionlint, JSON validity of `.github/*.json` and `.harness/config.json`, README standard, diagrams up to date, genericity guard and its tests |
+   | `Node (install, tsc, lint, test, build)` | Node version (`engines`), `yarn install --immutable` (fails if `yarn.lock` is stale, with the cache of `actions/setup-node`), `yarn tsc`, `yarn lint` (with the ADR 0001 import boundaries), `yarn test --coverage` (coverage table in the log, no threshold yet), `yarn build`, `yarn check:generated` |
+
+   `yarn check:generated` is the slot for generated files kept in the repository (a schema built from its type, an API
+   report): it runs every root script named `check:generated:<name>` (all of them, then fails if one did) and passes
+   with a message while none is registered. A lot that adds a generated file adds its check there.
+   `harness.yml` adds the `docs` job (zizmor, relative links, operator decisions, job timeouts) and the `security` job
+   (SAST, dependency scan, secrets). Every workflow pins its actions by full SHA, declares
+   `permissions` and a `timeout-minutes` per job (`contents: read` only for these two jobs).
+5. **A draft PR**, `Closes #n` per issue, what was verified, what was not. "Ready for review"
+   when everything is done and reviewed: the CI does not run on a draft.
+6. **Review**: a reviewer different from the author (a human, or another model for an agent). Answer every finding.
+
+No Developer Certificate of Origin (DCO) sign-off is required. By contributing you agree that your contribution is
+licensed under the [Apache License 2.0](LICENSE).
+
+## Labels and triage
+
+Every issue carries a type, a priority, a difficulty and a status (`status: needs-triage` until the maintainer sets
+the others; then `status: ready`, `status: claimed`, `status: blocked`, `status: needs-decision`). Project labels say
+where the work is: `area: frontend`, `area: backend`, `area: common`, `area: scaffolder`, `area: templates`, `area: docs`, `area: ci`.
+Reports from forks carry `fork-change`.
+
+## Lots and architecture decisions
+
+Work is planned in lots ([docs/LOTS.md](docs/LOTS.md)): one `type: epic` issue per lot, sub-issues for the tasks. A
+decision that is hard to reverse (a schema shape, a storage choice, an API contract) is recorded as an ADR
+([docs/adr/README.md](docs/adr/README.md)) in the same PR.
+
+## What a PR must keep true
+
+- The tests pass, and each new test fails without the change.
+- `templates/`, `config.d.ts`, the REST contract `/api/looker-core-admin/v1` and `docs/iam-permissions.md` are a
+  public contract: changes are backward compatible (new fields optional or with a default) and
+  `HOW_TO_INTEGRATE.md` stays true.
+- The README stays up to date: badges, architecture diagram, progress table (`/readme-update`, or by hand).
+- No secret, no personal data, no company name, project id or internal URL in the code, the tests, the logs, the
+  examples or the PR.
+- Never invent a Looker, Backstage or Google Cloud API, field or permission: cite the official documentation.
+- Tests run against a real PostgreSQL 16 (never SQLite): see the Build and tests section of `CLAUDE.md`.
+
+## Genericity: nothing company-specific
+
+The repository is used as is by every adopter (`docs/DECISIONS.md` › `repo.genericity`,
+[ADR 0004](docs/adr/0004-configuration-as-code-and-genericity.md)): no real project id or number, organisation,
+environment, host, URL, service account, e-mail, team or company name, in code, tests, fixtures, templates or docs.
+Every such value is configuration, and examples use placeholders:
+
+- angle-bracket tokens: `<gcp-project-id>`, `<gcp-project-number>`, `<organization-id>`, `<env-name>`,
+  `<service-account-email>` (or `<service-account>@<gcp-project-id>.iam.gserviceaccount.com`), `<email>`, `<host>`;
+- in workflows, inputs and variables: `${{ inputs.project_id }}`, `${{ vars.GCP_PROJECT_ID }}`;
+- reserved domains and addresses: `example.com`, `example.org`, `example.net`, `*.example`, `*.test`, `*.invalid`,
+  `localhost` (RFC 2606, RFC 6761), `192.0.2.0/24` (RFC 5737);
+- synthetic fixture names: `env-a`, `domain-alpha`, `user-001@example.com`, `looker-alpha-viewers@example.com`.
+
+`scripts/genericity-check.py` enforces it in CI and in `scripts/local-check.sh` (its own tests:
+`python3 -m unittest discover -s scripts/tests`). Each finding prints `file:line`, the rule, the matched text and the
+placeholder to use; replace the value. A value passes only when it is entirely placeholder: a URL host
+`<env>.corp.net` or a project id `acme-${ENV}` still fails on its literal part. Only a legitimate exception (an
+official documentation host cited as a source, a fixed public identifier) goes in `scripts/genericity-allowlist.txt`,
+one line per exception:
+
+```text
+rule-id  path-glob  exact-text  # reason
+url-host  docs/*  backstage.io  # Backstage official documentation
+```
+
+The rules are `sa-email`, `email`, `url-host`, `gcp-project-id`, `gcp-project-number`, `org-name` and `env-literal`
+(environment names compared to literals in `plugins/*/src`); the script's header gives each one's scope and
+sources. For `github.com` the text is `github.com/<owner>`: each owner is allowed on its own. An entry without a
+reason, or one that no longer matches anything, fails the check. The vendored `.harness/` and Yarn release
+(`.yarn/releases/`), the `.claude/` files `.harness/lock` lists, drawings, lockfiles and build output at the repository or package root are not scanned; the
+summary lists them.
+
+## Working in a fork
+
+Changed the plugin, a template or the playbook in your fork? Report it **upstream first** ([SUITE.md §7](https://github.com/francoisgn/backstage-gcp-core-specs/blob/HEAD/docs/suite/SUITE.md)): open a **Fork change** issue here with the
+intent, the change and the failure it answers, even if you do not plan a PR: it is triaged here and may be
+backported. Coding agents in a fork do it for you, with your OK: see [AGENTS.md](AGENTS.md) › Working in a fork. The
+maintainer finds them with `is:issue is:open "Fork change:" in:title`.
+
+## Reading the project state
+
+The labels say where each issue stands. The progress table of the [README](README.md#progress) gives the view per
+lot; GitHub milestones, the view per version.
+
+## Reporting a flaw
+
+Never in a public issue: use the repository's Security tab, "Report a vulnerability" ([SECURITY.md](SECURITY.md)).

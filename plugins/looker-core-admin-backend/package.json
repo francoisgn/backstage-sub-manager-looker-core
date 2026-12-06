@@ -1,0 +1,55 @@
+{
+  "name": "@belayline/backstage-plugin-looker-core-admin-backend",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "description": "Backend of the looker-core-admin plugin: REST API, PostgreSQL store, Looker API 4.0 client, lifecycle jobs",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "configSchema": "config.d.ts",
+  "files": [
+    "dist",
+    "config.d.ts",
+    "migrations"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/francoisgn/backstage-sub-manager-looker-core",
+    "directory": "plugins/looker-core-admin-backend"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "backstage": {
+    "role": "backend-plugin",
+    "pluginId": "looker-core-admin",
+    "pluginPackages": [
+      "@belayline/backstage-plugin-looker-core-admin",
+      "@belayline/backstage-plugin-looker-core-admin-backend",
+      "@belayline/backstage-plugin-looker-core-admin-common",
+      "@belayline/backstage-plugin-scaffolder-backend-module-looker-core-admin"
+    ]
+  },
+  "scripts": {
+    "build": "backstage-cli package build",
+    "lint": "backstage-cli package lint",
+    "test": "backstage-cli package test",
+    "clean": "backstage-cli package clean"
+  },
+  "dependencies": {
+    "@backstage/backend-plugin-api": "^1.12.0",
+    "@belayline/backstage-plugin-looker-core-admin-common": "workspace:^",
+    "express": "^4.22.1",
+    "knex": "^3.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@backstage/backend-test-utils": "^1.12.0",
+    "@backstage/cli": "^0.36.8",
+    "@types/express": "^4.17.25",
+    "@types/supertest": "^7.2.1",
+    "pg": "^8.16.3",
+    "supertest": "^7.3.2",
+    "typescript": "~5.9.0"
+  }
+}

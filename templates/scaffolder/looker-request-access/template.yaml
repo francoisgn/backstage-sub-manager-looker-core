@@ -1,0 +1,49 @@
+# Scaffolder template: request access to Looker (Google Cloud core) (spec §4.1). The action calls the backend
+# (POST /api/looker-core-admin/v1/requests) as the signed-in user; policy, caps and the waitlist are decided there.
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: looker-request-access
+  title: Request Looker Core access
+  description: Ask for a Looker (Google Cloud core) seat in a team's managed group, with a business justification.
+  tags: [looker, access, self-service]
+spec:
+  owner: group:default/<platform-team>
+  type: service
+  parameters:
+    - title: Access
+      required: [environment, team, roleTier, justification]
+      properties:
+        environment:
+          title: Environment
+          type: string
+          description: Id of a configured Looker environment (lookerCoreAdmin.environments[].id).
+        team:
+          title: Domain or team
+          type: string
+          ui:field: EntityPicker
+          ui:options:
+            catalogFilter:
+              kind: [Group, Domain]
+        roleTier:
+          title: Role tier
+          type: string
+          description: Id of a configured tier (lookerCoreAdmin.tiers), e.g. viewer, standard or developer.
+        justification:
+          title: Business justification
+          type: string
+          ui:widget: textarea
+          minLength: 10
+  steps:
+    - id: request
+      name: Submit the request
+      action: looker-core:access:request
+      input:
+        environment: ${{ parameters.environment }}
+        catalogEntityRef: ${{ parameters.team }}
+        roleTier: ${{ parameters.roleTier }}
+        justification: ${{ parameters.justification }}
+  output:
+    text:
+      - title: Request
+        content: 'Status: ${{ steps.request.output.status }} (queue position: ${{ steps.request.output.queuePosition }})'
