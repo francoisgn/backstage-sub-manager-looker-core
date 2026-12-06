@@ -469,23 +469,30 @@ export class AccessService {
     actor: string,
   ): Promise<StoredRequest> {
     const activity = await this.accountActivity(request.targetEmail);
-    if (activity === 'unknown') return request; // retried later, never decided on a guess
-    const check = await this.locked(request.groupId, async ({ tx, tier }) => {
-      const r = await tx.getRequest(request.id);
-      if (r?.status !== 'approved') return { done: r ?? request };
-      if (activity === 'inactive') {
-        const rejected = await this.rejectBySystem(tx, r, 'TARGET_INACTIVE');
-        return {
-          done: rejected,
-          promoted: await this.promoteInTx(tx, tier, actor),
-        };
-      }
-      if (await tx.getSeat(r.groupId, r.targetEmail)) {
-        // Already seated (written by an earlier attempt or seen by a sync): finish without a second write.
-        return { done: await this.markProvisioned(tx, r, actor) };
-      }
-      return { write: r };
-    });
+    const check = await this.locked(
+      request.groupId,
+      async ({ tx, group, tier }) => {
+        const r = await tx.getRequest(request.id);
+        if (r?.status !== 'approved') return { done: r ?? request };
+        // A group removed from configuration takes no new seat, whatever the directory says.
+        if (!group.active) {
+          return { done: await this.rejectBySystem(tx, r, 'GROUP_INACTIVE') };
+        }
+        if (activity === 'unknown') return { done: r }; // retried later, never decided on a guess
+        if (activity === 'inactive') {
+          const rejected = await this.rejectBySystem(tx, r, 'TARGET_INACTIVE');
+          return {
+            done: rejected,
+            promoted: await this.promoteInTx(tx, tier, actor),
+          };
+        }
+        if (await tx.getSeat(r.groupId, r.targetEmail)) {
+          // Already seated (written by an earlier attempt or seen by a sync): finish without a second write.
+          return { done: await this.markProvisioned(tx, r, actor) };
+        }
+        return { write: r };
+      },
+    );
     if (!check.write) {
       await this.completeAll(check.promoted ?? [], actor);
       return check.done!;

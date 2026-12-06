@@ -479,6 +479,32 @@ describe.each(databases.eachSupportedId())(
       });
     });
 
+    it.each([['active'], ['unknown']] as const)(
+      're-validates on retry: an approved grant of a group removed from configuration is rejected (directory %s)',
+      async activity => {
+        const h = await setup({ shadowMode: true });
+        const r = await h.service.createRequest(
+          'user-001@example.com',
+          grant('user-001@example.com'),
+        );
+        expect(r.status).toBe('approved');
+        await h.store.syncManagedGroups(
+          config({}).governance.managedGroups.filter(g => g.id !== VIEW),
+        );
+        h.activity['user-001@example.com'] = activity;
+        await h.service.retryApproved();
+        expect(await h.store.getRequest(r.id)).toMatchObject({
+          status: 'rejected',
+          decisionReason: 'GROUP_INACTIVE',
+        });
+        expect(await h.requestAudit()).toContainEqual([
+          'looker.request.reject',
+          'user-001@example.com',
+          'rejected',
+        ]);
+      },
+    );
+
     it('keeps retrying the other requests when one fails', async () => {
       const h = await setup({ shadowMode: true });
       const a = await h.service.createRequest(
