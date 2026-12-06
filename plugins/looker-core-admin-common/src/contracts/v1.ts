@@ -8,9 +8,7 @@
  */
 import { z } from 'zod';
 import { normalizeEmail } from '../model/types';
-
-/** Minimum length of a free-text justification (spec §4.1 "justification required"). */
-export const MIN_JUSTIFICATION_LENGTH = 10;
+import { LOOKER_CORE_ADMIN_DEFAULTS } from '../config/readConfig';
 
 const email = z
   .string()
@@ -23,20 +21,36 @@ const nonBlank = (max: number) =>
 /** @public */
 export const requestTypeSchema = z.enum(['grant', 'revoke']);
 
-/** Body of `POST /v1/requests`. `targetEmail` defaults to the signed-in user server-side. @public */
-export const createRequestBodySchema = z.strictObject({
-  requestType: requestTypeSchema,
-  groupId: nonBlank(320),
-  targetEmail: email.optional(),
-  justification: z
-    .string()
-    .trim()
-    .min(MIN_JUSTIFICATION_LENGTH, {
-      message: `At least ${MIN_JUSTIFICATION_LENGTH} characters`,
-    })
-    .max(2000),
-  ticketRef: nonBlank(200).optional(),
-});
+/**
+ * Body of `POST /v1/requests` with the configured minimum justification length (spec §4.1: the business
+ * justification is mandatory; `lookerCoreAdmin.governance.minJustificationLength`, default 1).
+ * `targetEmail` defaults to the signed-in user server-side.
+ *
+ * @public
+ */
+export function createRequestBodySchemaWith(minJustificationLength: number) {
+  return z.strictObject({
+    requestType: requestTypeSchema,
+    groupId: nonBlank(320),
+    targetEmail: email.optional(),
+    justification: z
+      .string()
+      .trim()
+      .min(minJustificationLength, {
+        message:
+          minJustificationLength <= 1
+            ? 'Required'
+            : `At least ${minJustificationLength} characters`,
+      })
+      .max(2000),
+    ticketRef: nonBlank(200).optional(),
+  });
+}
+
+/** Body of `POST /v1/requests` with the default minimum (a non-blank justification). @public */
+export const createRequestBodySchema = createRequestBodySchemaWith(
+  LOOKER_CORE_ADMIN_DEFAULTS.minJustificationLength,
+);
 /** @public */
 export type CreateRequestBody = z.infer<typeof createRequestBodySchema>;
 
@@ -54,7 +68,7 @@ export const rejectRequestBodySchema = z.strictObject({
 /** @public */
 export type RejectRequestBody = z.infer<typeof rejectRequestBodySchema>;
 
-/** Body of `POST /v1/replacements` (spec §4.3). @public */
+/** Body of `POST /v1/replacements` (spec §4.1 `looker-core:access:replace-user`, §5.2). @public */
 export const replacementBodySchema = z
   .strictObject({
     groupId: nonBlank(320),
@@ -70,13 +84,58 @@ export const replacementBodySchema = z
 /** @public */
 export type ReplacementBody = z.infer<typeof replacementBodySchema>;
 
-/** Query of `GET /v1/groups`. @public */
+/** Query of `GET /v1/groups` (spec §5.2 filters). @public */
 export const listGroupsQuerySchema = z.strictObject({
   env: nonBlank(64).optional(),
   domain: nonBlank(200).optional(),
+  catalogEntityRef: nonBlank(400).optional(),
 });
 /** @public */
 export type ListGroupsQuery = z.infer<typeof listGroupsQuerySchema>;
+
+/** Query of `GET /v1/requests`: the caller's own, those of groups they manage, or all (admins). @public */
+export const listRequestsQuerySchema = z.strictObject({
+  scope: z.enum(['mine', 'managed', 'all']).optional(),
+  status: z
+    .enum([
+      'pending_approval',
+      'queued',
+      'approved',
+      'rejected',
+      'provisioned',
+      'revoked',
+    ])
+    .optional(),
+});
+/** @public */
+export type ListRequestsQuery = z.infer<typeof listRequestsQuerySchema>;
+
+const isoDate = z.iso.datetime({
+  offset: true,
+  message: 'Must be an ISO 8601 date-time',
+});
+const pageInt = (max: number) => z.coerce.number().int().min(0).max(max);
+
+/** Query of `GET /v1/audit` (spec §4.4: actor, target, action, group, date range; paginated). @public */
+export const auditQuerySchema = z.strictObject({
+  actor: email.optional(),
+  target: email.optional(),
+  action: nonBlank(128).optional(),
+  groupId: nonBlank(400).optional(),
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+  limit: pageInt(1000).optional(),
+  offset: pageInt(1_000_000).optional(),
+});
+/** @public */
+export type AuditQuery = z.infer<typeof auditQuerySchema>;
+
+/** Query of `GET /v1/reporting/export.csv` (SUITE.md §5 CSV: `;` or `,`). @public */
+export const exportQuerySchema = z.strictObject({
+  delimiter: z.enum([';', ',']).optional(),
+});
+/** @public */
+export type ExportQuery = z.infer<typeof exportQuerySchema>;
 
 const knownRequestStatuses = [
   'pending_approval',
@@ -105,6 +164,114 @@ export const accessRequestSchema = z.looseObject({
 });
 /** @public */
 export type AccessRequestDto = z.infer<typeof accessRequestSchema>;
+
+/** A managed group as returned by the API. @public */
+export const managedGroupSchema = z.looseObject({
+  id: z.string(),
+  env: z.string(),
+  domain: z.string(),
+  costCenter: z.string().optional(),
+  catalogEntityRef: z.string().optional(),
+  roleTier: z.string(),
+  groupEmail: email,
+  managerEmail: email.optional(),
+  preApproved: z.boolean(),
+  seatCap: z.number().int().nullish(),
+  active: z.boolean(),
+});
+
+/** A seat as returned by the API. @public */
+export const seatSchema = z.looseObject({
+  id: z.string(),
+  groupId: z.string(),
+  userEmail: email,
+  status: z.string(),
+  provisionedAt: z.string(),
+  lastLoginAt: z.string().nullish(),
+  idleDays: z.number().nullish(),
+});
+
+/** `GET /v1/health` (public). @public */
+export const healthResponseSchema = z.looseObject({
+  status: z.union([z.enum(['ok', 'degraded']), z.string()]),
+});
+
+/** `GET /v1/me`: the caller's seats and requests with queue positions. @public */
+export const meResponseSchema = z.looseObject({
+  email,
+  seats: z.array(seatSchema),
+  requests: z.array(accessRequestSchema),
+});
+
+/** `GET /v1/groups`. @public */
+export const groupsResponseSchema = z.looseObject({
+  items: z.array(managedGroupSchema),
+});
+
+/** `GET /v1/requests`. @public */
+export const requestsResponseSchema = z.looseObject({
+  items: z.array(accessRequestSchema),
+});
+
+const seatRowSchema = z.looseObject({
+  key: z.string(),
+  seats: z.number(),
+  idleOver30: z.number(),
+  idleOver60: z.number(),
+  monthlyCost: z.number().nullable(),
+  annualCost: z.number().nullable(),
+  unpricedSeats: z.number(),
+});
+
+/** `GET /v1/reporting/summary` (the cost engine's `SeatSummary`). @public */
+export const reportingSummaryResponseSchema = z.looseObject({
+  byTier: z.array(
+    seatRowSchema.extend({
+      licenceTier: z.string(),
+      cap: z.number().nullable(),
+      utilisation: z.number().nullable(),
+    }),
+  ),
+  byDomain: z.array(seatRowSchema),
+  byCostCenter: z.array(seatRowSchema),
+  totals: seatRowSchema,
+});
+
+/** `GET /v1/drift`: open findings. @public */
+export const driftResponseSchema = z.looseObject({
+  items: z.array(
+    z.looseObject({
+      id: z.number(),
+      env: z.string(),
+      type: z.string(),
+      subjectEmail: email,
+      details: z.record(z.string(), z.unknown()),
+      firstSeenAt: z.string(),
+      lastSeenAt: z.string(),
+    }),
+  ),
+});
+
+/** `GET /v1/audit`: a page of the append-only log, newest first. @public */
+export const auditResponseSchema = z.looseObject({
+  items: z.array(
+    z.looseObject({
+      id: z.number(),
+      occurredAt: z.string(),
+      actor: z.string(),
+      action: z.string(),
+      target: z.string(),
+      reason: z.string().optional(),
+      ticketRef: z.string().optional(),
+      dryRun: z.boolean(),
+      details: z.record(z.string(), z.unknown()).optional(),
+    }),
+  ),
+  total: z.number().int(),
+});
+
+/** `POST /v1/admin/sync`: the job run started ("Run now", SUITE.md §5 Jobs). @public */
+export const syncResponseSchema = z.looseObject({ jobRunId: z.string() });
 
 /** One entry of `details` in the error envelope: a key path, never a submitted value. @public */
 export const errorDetailSchema = z.looseObject({

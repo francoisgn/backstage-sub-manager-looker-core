@@ -1,5 +1,16 @@
 import {
   accessRequestSchema,
+  auditQuerySchema,
+  auditResponseSchema,
+  createRequestBodySchemaWith,
+  driftResponseSchema,
+  exportQuerySchema,
+  healthResponseSchema,
+  listRequestsQuerySchema,
+  meResponseSchema,
+  groupsResponseSchema,
+  reportingSummaryResponseSchema,
+  syncResponseSchema,
   approveRequestBodySchema,
   createRequestBodySchema,
   errorBody,
@@ -9,7 +20,7 @@ import {
   replacementBodySchema,
   zodErrorDetails,
 } from './v1';
-import type { z } from 'zod';
+import { z } from 'zod';
 
 /** Key paths of the refusal, or `undefined` when the body is accepted. */
 function refusedPaths(schema: z.ZodType, body: unknown): string[] | undefined {
@@ -41,8 +52,8 @@ describe('createRequestBodySchema', () => {
       'justification',
     ],
     [
-      'justification too short',
-      { requestType: 'grant', groupId: 'g', justification: 'pls' },
+      'blank justification',
+      { requestType: 'grant', groupId: 'g', justification: '   ' },
       'justification',
     ],
     [
@@ -165,5 +176,179 @@ describe('error envelope', () => {
     expect(errorBody('NOT_FOUND', 'No such request')).toEqual({
       error: { code: 'NOT_FOUND', message: 'No such request' },
     });
+  });
+});
+
+describe('every request schema is strict', () => {
+  it.each([
+    [
+      'create request',
+      createRequestBodySchema,
+      { requestType: 'grant', groupId: 'g', justification: 'x' },
+    ],
+    ['approve', approveRequestBodySchema, {}],
+    ['reject', rejectRequestBodySchema, { reason: 'No budget' }],
+    [
+      'replacement',
+      replacementBodySchema,
+      {
+        groupId: 'g',
+        outgoingUserEmail: 'user-001@example.com',
+        incomingUserEmail: 'user-002@example.com',
+        reason: 'Team change',
+      },
+    ],
+    ['groups query', listGroupsQuerySchema, { env: 'env-a' }],
+    ['requests query', listRequestsQuerySchema, { scope: 'mine' }],
+    ['audit query', auditQuerySchema, { actor: 'user-001@example.com' }],
+    ['export query', exportQuerySchema, { delimiter: ';' }],
+  ] as const)(
+    '%s: accepts the valid body and refuses an unknown field',
+    (_n, schema, valid) => {
+      expect((schema as z.ZodType).safeParse(valid).success).toBe(true);
+      expect(
+        refusedPaths(schema as z.ZodType, { ...valid, unexpected: 1 }),
+      ).toEqual(['']);
+    },
+  );
+});
+
+describe('query filters of spec §5.2', () => {
+  it('filters groups by catalog entity', () => {
+    expect(
+      listGroupsQuerySchema.parse({
+        catalogEntityRef: 'group:default/team-alpha',
+      }),
+    ).toEqual({
+      catalogEntityRef: 'group:default/team-alpha',
+    });
+  });
+
+  it('reads audit paging from query strings, with bounds', () => {
+    expect(
+      auditQuerySchema.parse({
+        limit: '20',
+        offset: '40',
+        from: '2026-01-01T00:00:00Z',
+      }),
+    ).toEqual({
+      limit: 20,
+      offset: 40,
+      from: '2026-01-01T00:00:00Z',
+    });
+    expect(refusedPaths(auditQuerySchema, { limit: '5000' })).toEqual([
+      'limit',
+    ]);
+    expect(refusedPaths(auditQuerySchema, { from: 'yesterday' })).toEqual([
+      'from',
+    ]);
+  });
+});
+
+describe('justification minimum comes from configuration', () => {
+  it('is mandatory by default and follows the configured minimum', () => {
+    const body = { requestType: 'grant', groupId: 'g' };
+    expect(
+      refusedPaths(createRequestBodySchema, { ...body, justification: '  ' }),
+    ).toEqual(['justification']);
+    expect(
+      refusedPaths(createRequestBodySchema, { ...body, justification: 'ok' }),
+    ).toBeUndefined();
+    expect(
+      refusedPaths(createRequestBodySchemaWith(20), {
+        ...body,
+        justification: 'too short',
+      }),
+    ).toEqual(['justification']);
+  });
+});
+
+describe('every response schema tolerates new fields', () => {
+  const request = {
+    id: 'r1',
+    requestType: 'grant',
+    requesterEmail: 'user-001@example.com',
+    targetEmail: 'user-001@example.com',
+    groupId: 'g',
+    status: 'queued',
+    createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  const group = {
+    id: 'env-a:g@example.com',
+    env: 'env-a',
+    domain: 'domain-alpha',
+    roleTier: 'viewer',
+    groupEmail: 'g@example.com',
+    preApproved: false,
+    active: true,
+  };
+  const row = {
+    key: 'k',
+    seats: 1,
+    idleOver30: 0,
+    idleOver60: 0,
+    monthlyCost: null,
+    annualCost: null,
+    unpricedSeats: 1,
+  };
+  it.each([
+    ['health', healthResponseSchema, { status: 'ok' }],
+    [
+      'me',
+      meResponseSchema,
+      { email: 'user-001@example.com', seats: [], requests: [request] },
+    ],
+    ['groups', groupsResponseSchema, { items: [group] }],
+    [
+      'reporting summary',
+      reportingSummaryResponseSchema,
+      {
+        byTier: [
+          { ...row, licenceTier: 'viewer', cap: null, utilisation: null },
+        ],
+        byDomain: [row],
+        byCostCenter: [row],
+        totals: row,
+      },
+    ],
+    [
+      'drift',
+      driftResponseSchema,
+      {
+        items: [
+          {
+            id: 1,
+            env: 'env-a',
+            type: 'unmanaged_looker_user',
+            subjectEmail: 'user-009@example.com',
+            details: {},
+            firstSeenAt: '2026-01-01T00:00:00.000Z',
+            lastSeenAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+      },
+    ],
+    [
+      'audit',
+      auditResponseSchema,
+      {
+        items: [
+          {
+            id: 1,
+            occurredAt: '2026-01-01T00:00:00.000Z',
+            actor: 'user-001@example.com',
+            action: 'looker.request.create',
+            target: 'user-001@example.com',
+            dryRun: false,
+          },
+        ],
+        total: 1,
+      },
+    ],
+    ['sync', syncResponseSchema, { jobRunId: 'run-1' }],
+  ] as const)('%s', (_n, schema, body) => {
+    expect(
+      (schema as z.ZodType).safeParse({ ...body, addedLater: true }).success,
+    ).toBe(true);
   });
 });
