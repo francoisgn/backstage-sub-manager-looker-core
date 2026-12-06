@@ -73,6 +73,9 @@ Register `templates/scaffolder/*/template.yaml` as catalog locations, and set `s
 
 ## Phase 6. Verify
 
+- The backend starts and logs `lookerCoreAdmin: <n> environment(s), shadow mode on`. An invalid section stops the
+  start: each problem is logged as `<key path>: <message>` (never the value), for example
+  `lookerCoreAdmin.environments[0].lookerBaseUrl: must be an absolute HTTPS URL`. A missing section only logs a warning.
 - `GET /api/looker-core-admin/v1/health` answers `{ "status": "ok" }`.
 - In shadow mode, compare the seat counts, drift findings and idle lists with Looker's Users page; only then set
   `shadowMode: false`.
