@@ -177,7 +177,7 @@ function groupsClientFor(
 /**
  * Directory activity of an account (`AccessService` decides what each outcome allows): gcp-core's directory
  * provider (`gcpCore.directory.mode`) unless `providers.directory.mode` is `simulated` (everyone active, refused with
- * live writes in production by the config reader). An account the directory does not know is `unknown`, never
+ * live writes by the config reader, in every environment). An account the directory does not know is `unknown`, never
  * `inactive`; a lookup error propagates and the service treats it as `unknown`.
  */
 function activityFor(

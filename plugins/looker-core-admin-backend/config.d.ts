@@ -167,7 +167,7 @@ export interface Config {
         };
       };
       directory?: {
-        /** `catalog`, `gcp-core` (DirectoryProvider of gcp-core) or `simulated`. */
+        /** `catalog`, `gcp-core` (DirectoryProvider of gcp-core) or `simulated` (refused with shadowMode off). */
         mode?: 'catalog' | 'gcp-core' | 'simulated' | 'mock';
       };
     };

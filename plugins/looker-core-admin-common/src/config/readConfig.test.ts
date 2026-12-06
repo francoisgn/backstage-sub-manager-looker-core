@@ -145,9 +145,13 @@ describe('readLookerCoreAdminConfig', () => {
   });
 
   it('refuses live writes on a simulated Cloud Identity client, whichever environment writes', () => {
-    expect(paths({ ...base(), shadowMode: false })).toEqual([
-      'lookerCoreAdmin.providers.cloudIdentity.mode',
-    ]);
+    expect(
+      paths({
+        ...base(),
+        shadowMode: false,
+        providers: { directory: { mode: 'gcp-core' } },
+      }),
+    ).toEqual(['lookerCoreAdmin.providers.cloudIdentity.mode']);
     const oneEnv = base();
     oneEnv.environments[0].shadowMode = false;
     expect(
@@ -164,18 +168,22 @@ describe('readLookerCoreAdminConfig', () => {
     expect(paths({ ...base(), shadowMode: true })).toEqual([]);
   });
 
-  it('refuses live writes with a simulated directory in production (no target validation otherwise)', () => {
-    const raw: Record<string, any> = {
-      ...base(),
-      shadowMode: false,
-      providers: { cloudIdentity: { mode: 'google' } },
-    };
-    raw.environments[0].lookerBaseUrl = 'https://looker-a.corp.test';
-    expect(paths(raw, true)).toContain(
-      'lookerCoreAdmin.providers.directory.mode',
-    );
-    expect(paths(raw, false)).toEqual([]);
-  });
+  it.each([true, false])(
+    'refuses live writes with a simulated directory in every environment, as the simulated client (production %p)',
+    production => {
+      const raw: Record<string, any> = {
+        ...base(),
+        shadowMode: false,
+        providers: { cloudIdentity: { mode: 'google' } },
+      };
+      raw.environments[0].lookerBaseUrl = 'https://looker-a.corp.test';
+      expect(paths(raw, production)).toEqual([
+        'lookerCoreAdmin.providers.directory.mode',
+      ]);
+      raw.providers.directory = { mode: 'gcp-core' };
+      expect(paths(raw, production)).toEqual([]);
+    },
+  );
 
   it('reads the allowed user e-mail domains, lowercased, any domain by default', () => {
     const r = read(base());

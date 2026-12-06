@@ -89,4 +89,4 @@ lookerCoreAdmin:
       #   view: <system-activity-view>
       #   fields: { email: <field>, lastLoginAt: <field>, lastQueryAt: <field>, queries30d: <field> }
     directory:
-      mode: simulated                    # 'catalog' or 'gcp-core' (gcpCore.directory.mode must match); required live in production
+      mode: simulated                    # 'catalog' or 'gcp-core' (gcpCore.directory.mode must match); shadowMode false requires it

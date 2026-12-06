@@ -496,10 +496,10 @@ export function readLookerCoreAdminConfig(
         'must be google when an environment has shadowMode off (live writes)',
       );
     }
-    if (directory === 'simulated' && options.production) {
+    if (directory === 'simulated') {
       issue(
         'providers.directory.mode',
-        'must not be simulated in production when an environment has shadowMode off',
+        'must be catalog or gcp-core when an environment has shadowMode off (live writes)',
       );
     }
   }

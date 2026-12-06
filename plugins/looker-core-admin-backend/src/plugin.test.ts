@@ -248,7 +248,7 @@ describe('lookerCoreAdminPlugin', () => {
               shadowMode: false,
               providers: {
                 cloudIdentity: { mode: 'google' },
-                directory: { mode: 'simulated' },
+                directory: { mode: 'gcp-core' },
               },
             },
           },
@@ -277,15 +277,27 @@ describe('providerProblems', () => {
   it.each([
     // [extra config, gcp-core clients, gcp-core directory, expected key in the problem or none]
     [
-      { shadowMode: false, providers: { cloudIdentity: { mode: 'google' } } },
+      {
+        shadowMode: false,
+        providers: {
+          cloudIdentity: { mode: 'google' },
+          directory: { mode: 'gcp-core' },
+        },
+      },
       'simulated',
-      'simulated',
+      'http',
       'gcpCore.clients.mode',
     ],
     [
-      { shadowMode: false, providers: { cloudIdentity: { mode: 'google' } } },
+      {
+        shadowMode: false,
+        providers: {
+          cloudIdentity: { mode: 'google' },
+          directory: { mode: 'gcp-core' },
+        },
+      },
       'google',
-      'simulated',
+      'http',
       undefined,
     ],
     [

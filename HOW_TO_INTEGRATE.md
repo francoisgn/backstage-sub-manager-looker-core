@@ -73,7 +73,7 @@ Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become 
 - Leaving shadow mode needs real providers, checked at start: `shadowMode: false` with
   `providers.cloudIdentity.mode: simulated`, or with `google` while `gcpCore.clients.mode` is `simulated`, stops the
   backend; so does `providers.directory.mode` `catalog` or `gcp-core` without the matching `gcpCore.directory.mode`,
-  and, in production, a `simulated` directory with live writes. Switch `providers.cloudIdentity.mode`,
+  and a `simulated` directory with live writes, in every environment. Switch `providers.cloudIdentity.mode`,
   `providers.directory.mode` and the `gcpCore` modes together, then `shadowMode`.
 
 ## Phase 3. IAM and Looker API access
