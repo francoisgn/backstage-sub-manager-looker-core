@@ -36,8 +36,10 @@ role:
 | `see_system_activity` | last sign-in and query activity from the System Activity Explores | same |
 | `access_data` on the `system__activity` model set | run the activity query (`POST /api/4.0/queries/run/json`) | same |
 
-Open questions (issue `status: needs-decision`): whether `GET /groups` and `GET /roles` with permission sets need
-more than `see_users`, and the System Activity field names on Looker (Google Cloud core). Note: with
+Not documented: whether `GET /groups` and `GET /roles` with permission sets need more than `see_users`, and the
+System Activity field names on Looker (Google Cloud core). The API user stays read-only (decisions of 2026-12-06):
+if it cannot read permission sets, set `lookerCoreAdmin.roleTierFallback` (role name -> licence tier); with a live
+API, set the System Activity view and fields of your instance in `providers.lookerApi.activityQuery`. Note: with
 `see_users` and `see_system_activity` the API user itself is classified as a **Standard** user (same page, section
 "Permissions and Looker licenses"): count one Standard licence for it.
 

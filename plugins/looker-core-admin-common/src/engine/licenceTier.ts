@@ -160,13 +160,35 @@ export function classifyLicenceTier(input: {
 
 /** A Looker role reduced to what the classification needs. @public */
 export interface RolePermissions {
+  /** Role name, matched (lowercased) against the `roleName -> tier` fallback. */
+  name?: string;
   permissions: readonly string[];
   isAdmin?: boolean;
 }
 
+const TIER_RANK: Record<LicenceTierOrNone, number> = {
+  none: 0,
+  viewer: 1,
+  standard: 2,
+  developer: 3,
+};
+
+function fallbackTier(
+  name: string | undefined,
+  fallback: Readonly<Record<string, LicenceTier>>,
+): LicenceTier | undefined {
+  if (name === undefined) return undefined;
+  const wanted = name.trim().toLowerCase();
+  const key = Object.keys(fallback).find(
+    k => k.trim().toLowerCase() === wanted,
+  );
+  return key === undefined ? undefined : fallback[key];
+}
+
 /**
  * Effective licence tier of a Looker user: the union of the permissions of its direct roles and of the roles of its
- * groups. A disabled user holds no seat.
+ * groups. A disabled user holds no seat. `roleTierFallback` (keys lowercased role names, #31) raises the tier of a
+ * role named there, for an API user that cannot read permission sets; it never lowers the tier.
  *
  * @public
  */
@@ -178,6 +200,7 @@ export function effectiveLicenceTier(
   },
   roles: Readonly<Record<string, RolePermissions>>,
   groupRoleIds: Readonly<Record<string, readonly string[]>>,
+  roleTierFallback: Readonly<Record<string, LicenceTier>> = {},
 ): LicenceTierOrNone {
   if (user.isDisabled) {
     return 'none';
@@ -190,6 +213,7 @@ export function effectiveLicenceTier(
   }
   const permissions: string[] = [];
   let isAdmin = false;
+  const fallbackTiers: LicenceTier[] = [];
   for (const roleId of roleIds) {
     const role = Object.prototype.hasOwnProperty.call(roles, roleId)
       ? roles[roleId]
@@ -197,6 +221,11 @@ export function effectiveLicenceTier(
     if (!role) continue;
     permissions.push(...role.permissions);
     isAdmin = isAdmin || Boolean(role.isAdmin);
+    const named = fallbackTier(role.name, roleTierFallback);
+    if (named) fallbackTiers.push(named);
   }
-  return classifyLicenceTier({ permissions, isAdmin }).tier;
+  return [
+    classifyLicenceTier({ permissions, isAdmin }).tier,
+    ...fallbackTiers,
+  ].sort((a, b) => TIER_RANK[b] - TIER_RANK[a])[0];
 }

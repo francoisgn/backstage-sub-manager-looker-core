@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from 'yaml';
-import { readLookerCoreAdminConfig } from './readConfig';
+import {
+  DEFAULT_ACTIVITY_QUERY,
+  readLookerCoreAdminConfig,
+} from './readConfig';
 
 function base(): Record<string, any> {
   return {
@@ -11,6 +14,7 @@ function base(): Record<string, any> {
         name: 'Env A',
         gcpProjectId: '<gcp-project-id>',
         lookerBaseUrl: 'https://looker-a.example.test',
+        authentication: 'google-oauth',
         lookerApi: { clientId: 'client-id', clientSecret: 's3cr3t-value' },
       },
     ],
@@ -194,6 +198,83 @@ describe('readLookerCoreAdminConfig', () => {
     ]);
   });
 
+  it('accepts only Google OAuth instances, and requires the adopter to say so (#33)', () => {
+    const r = read(base());
+    expect(r.configured && r.config?.environments[0].authentication).toBe(
+      'google-oauth',
+    );
+    const missing = base();
+    delete missing.environments[0].authentication;
+    expect(paths(missing)).toEqual([
+      'lookerCoreAdmin.environments[0].authentication',
+    ]);
+    for (const other of ['workforce-identity', 'saml', 'oidc']) {
+      const raw = base();
+      raw.environments[0].authentication = other;
+      const res = read(raw);
+      expect(res.configured && res.issues).toEqual([
+        {
+          path: 'lookerCoreAdmin.environments[0].authentication',
+          message: expect.stringContaining('only google-oauth'),
+        },
+      ]);
+    }
+  });
+
+  it('reads the roleName -> licence tier fallback, keyed by lowercased role name (#31)', () => {
+    expect(read(base()).configured && read(base())).toMatchObject({
+      config: { roleTierFallback: {} },
+    });
+    const raw = base();
+    raw.roleTierFallback = { 'BI Analysts': 'standard', Builders: 'developer' };
+    expect(read(raw)).toMatchObject({
+      config: {
+        roleTierFallback: { 'bi analysts': 'standard', builders: 'developer' },
+      },
+    });
+    raw.roleTierFallback = { Builders: 'admin' };
+    expect(paths(raw)).toEqual(['lookerCoreAdmin.roleTierFallback.Builders']);
+  });
+
+  it('reads the System Activity query from a constant, each name overridable (#32)', () => {
+    const r = read(base());
+    expect(r.configured && r.config?.activityQuery).toEqual(
+      DEFAULT_ACTIVITY_QUERY,
+    );
+    const raw = base();
+    raw.providers = {
+      lookerApi: {
+        activityQuery: { view: 'user', fields: { email: 'user.email' } },
+      },
+    };
+    expect(read(raw)).toMatchObject({
+      config: {
+        activityQuery: {
+          view: 'user',
+          fields: { ...DEFAULT_ACTIVITY_QUERY.fields, email: 'user.email' },
+        },
+      },
+    });
+  });
+
+  it('refuses a live Looker API on the default (simulator) activity names (#32)', () => {
+    const raw = base();
+    raw.providers = { lookerApi: { mode: 'live' } };
+    expect(paths(raw)).toEqual([
+      'lookerCoreAdmin.providers.lookerApi.activityQuery',
+    ]);
+    raw.providers.lookerApi.activityQuery = {
+      view: 'user',
+      fields: {
+        email: 'user.email',
+        lastLoginAt: 'f.last_login',
+        lastQueryAt: 'f.last_query',
+        queries30d: 'f.queries_30d',
+      },
+    };
+    expect(paths(raw)).toEqual([]);
+  });
+
   it('refuses the proxy mode until it ships (ADR 0005)', () => {
     expect(paths({ ...base(), mode: 'proxy' })).toEqual([
       'lookerCoreAdmin.mode',
@@ -323,9 +404,9 @@ describe('readLookerCoreAdminConfig', () => {
     const c = base();
     delete c.environments[0].lookerApi;
     expect(paths(c)).toEqual([]);
-    expect(paths({ ...c, providers: { lookerApi: { mode: 'live' } } })).toEqual(
-      ['lookerCoreAdmin.environments[0].lookerApi'],
-    );
+    expect(
+      paths({ ...c, providers: { lookerApi: { mode: 'live' } } }),
+    ).toContain('lookerCoreAdmin.environments[0].lookerApi');
   });
 
   it.each([

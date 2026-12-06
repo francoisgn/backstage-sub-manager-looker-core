@@ -13,6 +13,7 @@ lookerCoreAdmin:
       name: <environment display name>
       gcpProjectId: <gcp-project-id>     # project of the Looker (Google Cloud core) instance (IAM drift check)
       lookerBaseUrl: https://<looker-instance-host>   # HTTPS origin only (no path, query or credentials); placeholder domains are refused in production
+      authentication: google-oauth       # required; the only sign-in method supported in v1 (Google Groups mirroring)
       # shadowMode: true                 # per-environment override (can only add safety)
       lookerApi:                         # read-only API user (docs/iam-permissions.md), secrets from env vars
         clientId: ${LOOKER_API_CLIENT_ID}
@@ -20,6 +21,9 @@ lookerCoreAdmin:
 
   # Licence tiers. Official Looker (Google Cloud core) user types: developer, standard, viewer (ADR 0002).
   # monthlyUnitCost is for estimates only: put your contract's price, in your currency.
+  # Optional adopter tier: Conversational Analytics is not a Looker user type; a tier such as
+  # `conversational_analytics` is a governance label that counts against the licence tier it names:
+  #   conversational_analytics: { displayName: Conversational Analytics, licenceTier: viewer }
   tiers:
     developer:
       displayName: Looker Developer
@@ -69,6 +73,9 @@ lookerCoreAdmin:
         preApproved: false
         seatCap: 0                       # 0 or absent: no cap
 
+  # roleTierFallback:                   # only if the read-only API user cannot read role permission sets
+  #   <looker-role-name>: standard       # role name -> developer | standard | viewer; raises, never lowers, a tier
+
   schedule:
     syncCron: '0 */3 * * *'              # looker-sync
     activityCron: '0 6 * * *'            # looker-activity
@@ -78,5 +85,8 @@ lookerCoreAdmin:
       mode: simulated                    # 'google' (through gcp-core) once IAM is granted; shadowMode false requires it
     lookerApi:
       mode: simulated                    # 'live' once the API user exists
+      # activityQuery:                   # required with mode live: System Activity names of your instance
+      #   view: <system-activity-view>
+      #   fields: { email: <field>, lastLoginAt: <field>, lastQueryAt: <field>, queries30d: <field> }
     directory:
       mode: simulated                    # 'catalog' or 'gcp-core' (gcpCore.directory.mode must match); required live in production

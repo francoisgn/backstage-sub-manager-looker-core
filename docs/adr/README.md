@@ -11,8 +11,8 @@ under "Open questions" of the ADR, never stated as a fact.
 | ADR | Title | Status |
 |---|---|---|
 | [0001](0001-architecture-and-package-layout.md) | Architecture and package layout: four packages, New Backend System, gcp-core as a service | Accepted |
-| [0002](0002-looker-and-google-data-access.md) | Looker and Google data access: groups write, Looker API 4.0 read-only, licence tier derived from permissions | Proposed |
-| [0003](0003-spec-alignment-with-the-suite.md) | Specification aligned with the suite: shadow mode, PostgreSQL 16, `/v1`, simulators, licence tiers | Proposed |
+| [0002](0002-looker-and-google-data-access.md) | Looker and Google data access: groups write, Looker API 4.0 read-only, licence tier derived from permissions | Accepted |
+| [0003](0003-spec-alignment-with-the-suite.md) | Specification aligned with the suite: shadow mode, PostgreSQL 16, `/v1`, simulators, licence tiers | Accepted |
 | [0004](0004-configuration-as-code-and-genericity.md) | Configuration as code and genericity | Accepted |
 | [0005](0005-proxy-mode-external-control-plane.md) | `proxy` mode: kept as an option, `native` implemented first | Proposed |
 

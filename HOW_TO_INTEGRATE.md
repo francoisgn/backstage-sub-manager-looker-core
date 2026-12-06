@@ -25,8 +25,10 @@ Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become 
 - List the instances and their projects (one `environments[]` entry each): id, display name, project, HTTPS URL.
 - Authentication method of each instance: Google OAuth, Workforce Identity Federation or SAML/OIDC. Group
   mirroring is documented for Google OAuth ([docs/iam-permissions.md](docs/iam-permissions.md)).
-- **Stop and ask** if an instance does not use Google OAuth: the group-driven model may not apply (ADR 0002, open
-  question 3).
+- Only Google OAuth instances are supported in v1: each environment declares `authentication: google-oauth`, and any
+  other value (Workforce Identity Federation, SAML/OIDC) stops the backend at start. Only direct group memberships
+  are mirrored (nested groups are out of scope). **Stop and ask** if an instance does not use Google OAuth: it cannot
+  be managed by this version.
 
 ### 1.2 Google Groups
 
@@ -61,6 +63,13 @@ Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become 
 - **Stop and ask** for the e-mail domains whose accounts may receive a seat (`governance.allowedUserEmailDomains`,
   e.g. your company domains); leave it empty only if the directory alone should decide. A request for someone else
   goes to the approvers, even on a pre-approved group, unless the group manager or an admin files it.
+- Tiers: the example ships the three official user types; Conversational Analytics is not one, so a
+  `conversational_analytics` tier, if you want it, is your own tier with `licenceTier` set to the licence it counts
+  against.
+- With `providers.lookerApi.mode: live`, set `providers.lookerApi.activityQuery` (System Activity view and the four
+  fields of your instance): the defaults are the simulator's names and the backend refuses them live. **Stop and
+  ask** for these names if nobody has checked them on the instance. If the API user cannot read role permission sets,
+  set `roleTierFallback` (Looker role name -> `developer`, `standard` or `viewer`).
 - Leaving shadow mode needs real providers, checked at start: `shadowMode: false` with
   `providers.cloudIdentity.mode: simulated`, or with `google` while `gcpCore.clients.mode` is `simulated`, stops the
   backend; so does `providers.directory.mode` `catalog` or `gcp-core` without the matching `gcpCore.directory.mode`,

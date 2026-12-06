@@ -30,6 +30,8 @@ export interface EnvironmentConfig {
   name: string;
   gcpProjectId?: string;
   lookerBaseUrl: string;
+  /** How users sign in to the instance: only Google OAuth in v1 (#33), where Google Groups are mirrored. */
+  authentication: 'google-oauth';
   /** Effective shadow mode of this environment (global OR its own). */
   shadowMode: boolean;
   lookerApi?: { clientId: string; clientSecret: string };
@@ -50,6 +52,13 @@ export interface LookerCoreAdminConfig {
     managedGroups: ManagedGroup[];
   };
   schedule: { syncCron: string; activityCron: string };
+  /**
+   * Licence tier of a Looker role by its lowercased name, for a read-only API user that cannot read permission sets
+   * (#31). Raises the tier the permissions give, never lowers it.
+   */
+  roleTierFallback: Record<string, LicenceTier>;
+  /** The `system__activity` query of the activity job: a constant overridable by configuration (#32). */
+  activityQuery: ActivityQuery;
   providers: {
     cloudIdentity: 'google' | 'simulated';
     lookerApi: 'live' | 'simulated';
@@ -66,6 +75,36 @@ export type LookerCoreAdminConfigResult =
       issues: ConfigIssue[];
       warnings: string[];
     };
+
+/** View and field names of the `system__activity` query, one per value the activity job reads. @public */
+export interface ActivityQuery {
+  view: string;
+  fields: {
+    email: string;
+    lastLoginAt: string;
+    lastQueryAt: string;
+    queries30d: string;
+  };
+}
+
+/**
+ * Default `system__activity` query: the names the simulator answers. The Explore and field names of a real instance
+ * are not documented (#32), so a live Looker API needs them in configuration (`providers.lookerApi.activityQuery`).
+ *
+ * @public
+ */
+export const DEFAULT_ACTIVITY_QUERY: ActivityQuery = Object.freeze({
+  view: 'simulated',
+  fields: Object.freeze({
+    email: 'simulated.user_email',
+    lastLoginAt: 'simulated.last_login_at',
+    lastQueryAt: 'simulated.last_query_at',
+    queries30d: 'simulated.query_count_30d',
+  }),
+});
+
+/** The only sign-in method whose Google Groups mirroring is documented (#33). */
+const SUPPORTED_AUTHENTICATION = 'google-oauth';
 
 /** Defaults of the technical tunables (spec §6). @public */
 export const LOOKER_CORE_ADMIN_DEFAULTS = {
@@ -115,6 +154,7 @@ const schema = z.strictObject({
         name: z.string().optional(),
         gcpProjectId: z.string().optional(),
         lookerBaseUrl: z.string(),
+        authentication: z.string().optional(),
         shadowMode: flag.optional(),
         lookerApi: z
           .strictObject({ clientId: z.string(), clientSecret: z.string() })
@@ -187,6 +227,12 @@ const schema = z.strictObject({
         .optional(),
     })
     .optional(),
+  roleTierFallback: z
+    .record(
+      z.string().min(1),
+      z.enum(LICENCE_TIERS as [LicenceTier, ...LicenceTier[]]),
+    )
+    .optional(),
   schedule: z
     .strictObject({
       syncCron: z.string().optional(),
@@ -203,6 +249,19 @@ const schema = z.strictObject({
       lookerApi: z
         .strictObject({
           mode: mockAlias(['live', 'simulated'] as const).optional(),
+          activityQuery: z
+            .strictObject({
+              view: z.string().min(1).optional(),
+              fields: z
+                .strictObject({
+                  email: z.string().min(1).optional(),
+                  lastLoginAt: z.string().min(1).optional(),
+                  lastQueryAt: z.string().min(1).optional(),
+                  queries30d: z.string().min(1).optional(),
+                })
+                .optional(),
+            })
+            .optional(),
         })
         .optional(),
       directory: z
@@ -322,6 +381,14 @@ export function readLookerCoreAdminConfig(
     envIds.add(env.id);
     const urlProblem = checkUrl(env.lookerBaseUrl, options.production);
     if (urlProblem) issue(`environments[${i}].lookerBaseUrl`, urlProblem);
+    if (env.authentication !== SUPPORTED_AUTHENTICATION) {
+      issue(
+        `environments[${i}].authentication`,
+        env.authentication === undefined
+          ? `is required: set ${SUPPORTED_AUTHENTICATION} (the only sign-in method supported in v1)`
+          : `only ${SUPPORTED_AUTHENTICATION} is supported in v1: Google Groups mirroring is documented for Google OAuth only; Workforce Identity Federation and SAML/OIDC instances are not supported`,
+      );
+    }
     if (liveLooker && !env.lookerApi) {
       issue(
         `environments[${i}].lookerApi`,
@@ -338,6 +405,7 @@ export function readLookerCoreAdminConfig(
       name: env.name ?? env.id,
       gcpProjectId: env.gcpProjectId,
       lookerBaseUrl: env.lookerBaseUrl.replace(/\/+$/, ''),
+      authentication: SUPPORTED_AUTHENTICATION,
       shadowMode: shadowMode || env.shadowMode === true,
       lookerApi: env.lookerApi,
     });
@@ -436,6 +504,31 @@ export function readLookerCoreAdminConfig(
     }
   }
 
+  const overrides = c.providers?.lookerApi?.activityQuery;
+  const activityQuery: ActivityQuery = {
+    view: overrides?.view ?? DEFAULT_ACTIVITY_QUERY.view,
+    fields: { ...DEFAULT_ACTIVITY_QUERY.fields, ...overrides?.fields },
+  };
+  if (
+    liveLooker &&
+    (activityQuery.view === DEFAULT_ACTIVITY_QUERY.view ||
+      (
+        Object.keys(DEFAULT_ACTIVITY_QUERY.fields) as Array<
+          keyof ActivityQuery['fields']
+        >
+      ).some(k => activityQuery.fields[k] === DEFAULT_ACTIVITY_QUERY.fields[k]))
+  ) {
+    issue(
+      'providers.lookerApi.activityQuery',
+      'is required when providers.lookerApi.mode is live: the default names are those of the simulator; set the view and the four fields of your instance',
+    );
+  }
+
+  const roleTierFallback: Record<string, LicenceTier> = {};
+  for (const [name, tier] of Object.entries(c.roleTierFallback ?? {})) {
+    roleTierFallback[name.trim().toLowerCase()] = tier;
+  }
+
   if (issues.length > 0) return { configured: true, issues, warnings };
   return {
     configured: true,
@@ -462,6 +555,8 @@ export function readLookerCoreAdminConfig(
         activityCron:
           c.schedule?.activityCron ?? LOOKER_CORE_ADMIN_DEFAULTS.activityCron,
       },
+      roleTierFallback,
+      activityQuery,
       providers: {
         cloudIdentity,
         lookerApi: c.providers?.lookerApi?.mode ?? 'simulated',

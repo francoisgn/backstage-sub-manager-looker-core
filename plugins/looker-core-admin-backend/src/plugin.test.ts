@@ -14,7 +14,12 @@ const databases = TestDatabases.create({ ids: ['POSTGRES_16'] });
 
 const validSection = {
   environments: [
-    { id: 'dev', name: 'Dev', lookerBaseUrl: 'https://looker.example.com' },
+    {
+      id: 'dev',
+      name: 'Dev',
+      lookerBaseUrl: 'https://looker.example.com',
+      authentication: 'google-oauth',
+    },
   ],
   tiers: { viewer: {} },
   governance: {
@@ -77,6 +82,7 @@ describe('lookerCoreAdminPlugin', () => {
                   id: 'dev',
                   name: 'Dev',
                   lookerBaseUrl: 'http://looker.example.com',
+                  authentication: 'google-oauth',
                   lookerApi: { clientId: 'id', clientSecret: secret },
                 },
               ],
@@ -199,6 +205,35 @@ describe('lookerCoreAdminPlugin', () => {
       });
     },
   );
+
+  it('refuses to start on an instance that does not sign in with Google OAuth, saying why', async () => {
+    const logger = mockServices.logger.mock();
+    const start = startTestBackend({
+      features: [
+        lookerCoreAdminPlugin,
+        logger.factory,
+        mockServices.rootConfig.factory({
+          data: {
+            lookerCoreAdmin: {
+              ...validSection,
+              environments: [
+                {
+                  ...validSection.environments[0],
+                  authentication: 'workforce-identity',
+                },
+              ],
+            },
+          },
+        }),
+      ],
+    });
+    await expect(start).rejects.toThrow(
+      'lookerCoreAdmin.environments[0].authentication',
+    );
+    expect(JSON.stringify(logger.error.mock.calls)).toContain(
+      'only google-oauth is supported in v1',
+    );
+  });
 
   it('refuses to start live writes on gcp-core simulated clients, logging keys only', async () => {
     const logger = mockServices.logger.mock();

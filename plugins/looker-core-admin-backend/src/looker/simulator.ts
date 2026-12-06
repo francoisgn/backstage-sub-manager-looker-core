@@ -1,6 +1,7 @@
-import type {
-  DriftFindingType,
-  LicenceTier,
+import {
+  DEFAULT_ACTIVITY_QUERY,
+  type DriftFindingType,
+  type LicenceTier,
 } from '@belayline/backstage-plugin-looker-core-admin-common';
 import {
   LookerApiError,
@@ -13,17 +14,12 @@ import {
 const DAY = 86_400_000;
 
 /**
- * Field names the simulator answers on `system__activity`. They are simulator-only names: the real Explore and field
- * names are an open question (#32) and will come from configuration.
+ * Field names the simulator answers on `system__activity`: those of the default activity query of the configuration
+ * (`DEFAULT_ACTIVITY_QUERY`, #32). A live instance sets its own names in `providers.lookerApi.activityQuery`.
  *
  * @public
  */
-export const SIMULATED_ACTIVITY_FIELDS = {
-  email: 'simulated.user_email',
-  lastLoginAt: 'simulated.last_login_at',
-  lastQueryAt: 'simulated.last_query_at',
-  queries30d: 'simulated.query_count_30d',
-} as const;
+export const SIMULATED_ACTIVITY_FIELDS = DEFAULT_ACTIVITY_QUERY.fields;
 
 /** A managed group as the simulation needs it. @public */
 export interface SimulatedManagedGroup {

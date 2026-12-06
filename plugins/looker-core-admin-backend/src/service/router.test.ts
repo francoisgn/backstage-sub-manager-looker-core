@@ -40,7 +40,11 @@ function config(): LookerCoreAdminConfig {
     {
       shadowMode: false,
       environments: [
-        { id: 'env-a', lookerBaseUrl: 'https://looker-a.example.test' },
+        {
+          id: 'env-a',
+          lookerBaseUrl: 'https://looker-a.example.test',
+          authentication: 'google-oauth',
+        },
       ],
       providers: {
         cloudIdentity: { mode: 'google' },

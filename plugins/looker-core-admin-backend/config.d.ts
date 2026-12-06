@@ -39,6 +39,12 @@ export interface Config {
       gcpProjectId?: string;
       /** HTTPS origin of the instance (no path, query or credentials). Placeholder domains are refused in production. */
       lookerBaseUrl: string;
+      /**
+       * How users sign in to the instance. Required: only `google-oauth` is supported in v1, the method whose Google
+       * Groups mirroring is documented; any other value (Workforce Identity Federation, SAML, OIDC) is refused at
+       * start. Typed as a string so the plugin can explain the refusal.
+       */
+      authentication?: string;
       /** Per-environment shadow mode; overrides the global value only towards more safety when the global is true. */
       shadowMode?: boolean;
       /** Looker API 4.0 credentials of a read-only API user (spec §4.2, docs/iam-permissions.md). */
@@ -121,6 +127,14 @@ export interface Config {
       }>;
     };
 
+    /**
+     * Licence tier of a Looker role by its name (case-insensitive), for a read-only API user that cannot read role
+     * permission sets. Raises the tier the permissions give, never lowers it.
+     */
+    roleTierFallback?: {
+      [roleName: string]: 'developer' | 'standard' | 'viewer';
+    };
+
     /** Schedules of the lifecycle jobs (cron, UTC). */
     schedule?: {
       /** @default "0 *\/3 * * *" */
@@ -138,6 +152,19 @@ export interface Config {
       lookerApi?: {
         /** `live` or `simulated`. `mock` is accepted as an alias of `simulated`. */
         mode?: 'live' | 'simulated' | 'mock';
+        /**
+         * The `system__activity` query of the activity job. Defaults to the simulator's names; required with `live`,
+         * since the Explore and field names of a real instance are not documented.
+         */
+        activityQuery?: {
+          view?: string;
+          fields?: {
+            email?: string;
+            lastLoginAt?: string;
+            lastQueryAt?: string;
+            queries30d?: string;
+          };
+        };
       };
       directory?: {
         /** `catalog`, `gcp-core` (DirectoryProvider of gcp-core) or `simulated`. */

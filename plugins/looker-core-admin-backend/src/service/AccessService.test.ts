@@ -35,7 +35,11 @@ function config(o: Opts): LookerCoreAdminConfig {
     {
       shadowMode: o.shadowMode ?? false,
       environments: [
-        { id: 'env-a', lookerBaseUrl: 'https://looker-a.example.test' },
+        {
+          id: 'env-a',
+          lookerBaseUrl: 'https://looker-a.example.test',
+          authentication: 'google-oauth',
+        },
       ],
       providers: {
         cloudIdentity: { mode: 'google' },
@@ -178,10 +182,7 @@ describe.each(databases.eachSupportedId())(
       const original = LookerStore.prototype.insertRequest;
       const spy = jest
         .spyOn(LookerStore.prototype, 'insertRequest')
-        .mockImplementation(async function pausedInsert(
-          this: LookerStore,
-          r,
-        ) {
+        .mockImplementation(async function pausedInsert(this: LookerStore, r) {
           spy.mockRestore();
           reached();
           await gate;
@@ -618,10 +619,7 @@ describe.each(databases.eachSupportedId())(
           'user-002@example.com',
           grant('user-002@example.com', VIEW_B),
         );
-        const first = await Promise.race([
-          y.then(() => 'done'),
-          lockWaiter(),
-        ]);
+        const first = await Promise.race([y.then(() => 'done'), lockWaiter()]);
         gate.release();
         expect(first).toBe('waiting');
         const done = await Promise.all([x, y]);

@@ -166,6 +166,65 @@ describe('effectiveLicenceTier', () => {
   });
 });
 
+describe('effectiveLicenceTier with a roleName -> tier fallback (#31)', () => {
+  // The read-only API user may not read permission sets: the fallback names the tier of a role by its name.
+  const roles = {
+    r1: { name: 'Analysts', permissions: [] },
+    r2: {
+      name: 'Viewers',
+      permissions: ['access_data', 'see_lookml_dashboards'],
+    },
+    r3: { name: 'Builders', permissions: [] },
+  };
+
+  it('raises the tier to the fallback of a role named there, never lowers it', () => {
+    const fallback = { analysts: 'standard', builders: 'developer' } as const;
+    expect(
+      effectiveLicenceTier(
+        { roleIds: ['r1', 'r2'], groupIds: [], isDisabled: false },
+        roles,
+        {},
+        fallback,
+      ),
+    ).toBe('standard');
+    expect(
+      effectiveLicenceTier(
+        { roleIds: ['r2'], groupIds: ['g1'], isDisabled: false },
+        roles,
+        { g1: ['r3'] },
+        fallback,
+      ),
+    ).toBe('developer');
+    expect(
+      effectiveLicenceTier(
+        { roleIds: ['r2'], groupIds: [], isDisabled: false },
+        roles,
+        {},
+        { viewers: 'viewer' },
+      ),
+    ).toBe('viewer');
+  });
+
+  it('matches role names case-insensitively and keeps none for a disabled user', () => {
+    expect(
+      effectiveLicenceTier(
+        { roleIds: ['r1'], groupIds: [], isDisabled: false },
+        roles,
+        {},
+        { ANALYSTS: 'viewer' },
+      ),
+    ).toBe('viewer');
+    expect(
+      effectiveLicenceTier(
+        { roleIds: ['r3'], groupIds: [], isDisabled: true },
+        roles,
+        {},
+        { builders: 'developer' },
+      ),
+    ).toBe('none');
+  });
+});
+
 describe('unknown permissions', () => {
   it('ignores names outside the documented list for the tier but reports them, sorted', () => {
     expect(

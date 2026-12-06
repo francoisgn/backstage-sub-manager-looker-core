@@ -13,6 +13,12 @@ answers that are not standing rules.
 
 | Date | Scope key | Decision | Source | Status |
 |---|---|---|---|---|
+| 2026-12-06 | `deps.audit-resolutions` | G5: targeted root `resolutions` to the fixed versions of `tar`, `ws` (>= 8.23.0) and `websocket-driver` (>= 0.8.3, ^0.8.2 until 0.8.3 clears the 7-day age gate on 2026-12-08), identical in every repository of the suite and removed at the next Backstage bump; issue #36, suite issue backstage-gcp-core-specs#26. | Operator, session of 2026-12-06 | in force |
+| 2026-12-06 | `looker.authentication` | Only Looker instances that sign in with Google OAuth are supported in v1: `environments[].authentication` must be `google-oauth`, any other method (Workforce Identity Federation, SAML/OIDC) is refused at start; nested groups are out of scope (only direct memberships are mirrored); issue #33. | Operator, session of 2026-12-06 | in force |
+| 2026-12-06 | `looker.activity-query` | The `system__activity` view and field names are a constant (`DEFAULT_ACTIVITY_QUERY`, the simulator's names) overridable by configuration (`providers.lookerApi.activityQuery`), required with a live Looker API; issue #32. | Operator, session of 2026-12-06 | in force |
+| 2026-12-06 | `looker.api-user` | The Looker API user is read-only; when it cannot read role permission sets, the configuration fallback `roleTierFallback` (role name -> licence tier) names the tier, raising and never lowering the tier the permissions give; issue #31. | Operator, session of 2026-12-06 | in force |
+| 2026-12-06 | `tiers.official` | Default tiers are the three official Looker (Google Cloud core) user types (`developer`, `standard`, `viewer`); Conversational Analytics is an optional adopter tier mapped to a licence tier; ADR 0002, issue #30. | Operator, session of 2026-12-06 | in force |
+| 2026-12-06 | `spec.suite-alignment` | ADR 0003 accepted: follow SUITE.md where the spec differs (`shadowMode` with `dryRun` kept as a deprecated alias, PostgreSQL 16 only, `simulated` provider modes, `looker_audit_log` with the suite columns, adopter kit under `templates/`); issue #29. | Operator, session of 2026-12-06 | in force |
 | 2026-12-06 | `suite.core-shape` | D2: the shared foundation `gcp-core` is a service (`gcpCoreServiceRef`) plus libraries, not a plugin; Cloud Identity groups, directory, notifications, shadow write boundary, advisory lock, CSV and the React kit come from it; the Looker API 4.0 client stays in this repository. | Operator, session of 2026-12-06 (SUITE.md §4); ADR 0001 | in force |
 | 2026-12-06 | `packages.scope` | D4: npm scope `@belayline`, packages `@belayline/backstage-plugin-looker-core-admin`, its `-backend` and `-common` packages, and `@belayline/backstage-plugin-scaffolder-backend-module-looker-core-admin`. | Operator, session of 2026-12-06 (SUITE.md §2); ADR 0001 | in force |
 | 2026-12-06 | `packages.publication` | D5: until npm publication, `gcp-core` packages are consumed through a Yarn 4 git dependency pinned to a commit; a bump of that commit is a normal change. | Operator, session of 2026-12-06 (SUITE.md §2) | in force |
@@ -28,13 +34,8 @@ Deviations from the spec that an agent proposes (each with its ADR and a `status
 bind until the operator accepts them; the accepted one moves to the table above as `in force`. Kept outside the
 table because `.harness/scripts/decisions-check.py` knows no `proposed` status.
 
-- 2026-12-06 · `spec.suite-alignment` · Follow SUITE.md where the spec differs: `shadowMode` (with `dryRun` as a
-  deprecated alias), PostgreSQL 16 only, `simulated` provider modes, `looker_audit_log` with the suite columns,
-  adopter kit under `templates/`; [ADR 0003](adr/0003-spec-alignment-with-the-suite.md), issue #29. Source: Agent proposal,
-  2026-12-06. Status: proposed.
-- 2026-12-06 · `tiers.official` · Default tiers are the three official Looker (Google Cloud core) user types
-  (`developer`, `standard`, `viewer`); `conversational_analytics` is an optional adopter tier mapped to a licence
-  tier, since it is not a Looker user type; [ADR 0002](adr/0002-looker-and-google-data-access.md), issue #30. Source: Agent
-  proposal, 2026-12-06. Status: proposed.
 - 2026-12-06 · `mode.proxy` · `proxy` mode stays an option, refused at start until its lot ships; `native` first;
-  [ADR 0005](adr/0005-proxy-mode-external-control-plane.md), issue #34. Source: Agent proposal, 2026-12-06. Status: proposed.
+  [ADR 0005](adr/0005-proxy-mode-external-control-plane.md), issue #34. Source: Agent proposal, 2026-12-06. Status:
+  proposed; on hold by the operator (session of 2026-12-06): the proxy mode stays refused.
+- `spec.suite-alignment` (#29) and `tiers.official` (#30) were accepted by the operator on 2026-12-06 and moved to the
+  table above.
