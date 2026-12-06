@@ -44,6 +44,8 @@ Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become 
 
 - How teams and domains are modelled (`Group`, `Domain`); where to put the `looker-core.io/managed-groups` or
   `looker-core.io/domain` annotations (`templates/catalog-entities.example.yaml`).
+- Every `User` entity needs `spec.profile.email`: the plugin identifies the signed-in user by that e-mail (through
+  `gcp-core`), and a user without one cannot use the API. **Stop and ask** if users are not ingested with their e-mail.
 
 ### 1.5 CI platform
 
@@ -77,7 +79,12 @@ Register `templates/scaffolder/*/template.yaml` as catalog locations, and set `s
 - The backend starts and logs `lookerCoreAdmin: <n> environment(s), shadow mode on`. An invalid section stops the
   start: each problem is logged as `<key path>: <message>` (never the value), for example
   `lookerCoreAdmin.environments[0].lookerBaseUrl: must be an absolute HTTPS URL`. A missing section only logs a warning.
-- `GET /api/looker-core-admin/v1/health` answers `{ "status": "ok" }`.
+- `GET /api/looker-core-admin/v1/health` answers `{ "status": "ok" }`. If the plugin's database migrations fail, the
+  backend still starts, logs `lookerCoreAdmin: database migrations failed (<error class>)`, health answers `503`
+  `{ "status": "degraded" }` and every write route answers `503`: fix the database (PostgreSQL, rights to create
+  tables) and restart.
+- Grant the Backstage permissions of [docs/iam-permissions.md](docs/iam-permissions.md#backstage-permissions) in your
+  permission policy, then call `GET /api/looker-core-admin/v1/me` signed in: it returns your e-mail.
 - In shadow mode, compare the seat counts, drift findings and idle lists with Looker's Users page; only then set
   `shadowMode: false`.
 

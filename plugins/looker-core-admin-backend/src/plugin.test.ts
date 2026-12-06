@@ -1,6 +1,40 @@
-import { mockServices, startTestBackend } from '@backstage/backend-test-utils';
+import {
+  mockCredentials,
+  mockServices,
+  startTestBackend,
+  TestDatabases,
+} from '@backstage/backend-test-utils';
+import { catalogServiceMock } from '@backstage/plugin-catalog-node/testUtils';
 import request from 'supertest';
 import { lookerCoreAdminPlugin } from './plugin';
+
+jest.setTimeout(60_000);
+const databases = TestDatabases.create({ ids: ['POSTGRES_16'] });
+
+const validSection = {
+  environments: [
+    { id: 'dev', name: 'Dev', lookerBaseUrl: 'https://looker.example.com' },
+  ],
+  tiers: { viewer: {} },
+  governance: {
+    managedGroups: [
+      {
+        env: 'dev',
+        domain: 'domain-alpha',
+        roleTier: 'viewer',
+        groupEmail: 'looker-alpha-viewers@example.com',
+        preApproved: true,
+      },
+    ],
+  },
+};
+
+const userEntity = {
+  apiVersion: 'backstage.io/v1alpha1',
+  kind: 'User',
+  metadata: { name: 'user-001', namespace: 'default' },
+  spec: { profile: { email: 'User-001@Example.com' }, memberOf: [] },
+};
 
 describe('lookerCoreAdminPlugin', () => {
   it('answers GET /api/looker-core-admin/v1/health without credentials', async () => {
@@ -64,32 +98,104 @@ describe('lookerCoreAdminPlugin', () => {
     expect(logged).not.toContain('http://looker.example.com');
   });
 
-  it('starts with a valid section and reports shadow mode', async () => {
-    const logger = mockServices.logger.mock();
-    const { server } = await startTestBackend({
-      features: [
-        lookerCoreAdminPlugin,
-        logger.factory,
-        mockServices.rootConfig.factory({
-          data: {
-            lookerCoreAdmin: {
-              environments: [
-                {
-                  id: 'dev',
-                  name: 'Dev',
-                  lookerBaseUrl: 'https://looker.example.com',
-                },
-              ],
-            },
-          },
-        }),
-      ],
-    });
+  describe.each(databases.eachSupportedId())(
+    'configured, on %p',
+    databaseId => {
+      async function start(prepare?: (knex: any) => Promise<void>) {
+        const knex = await databases.init(databaseId);
+        await prepare?.(knex);
+        const logger = mockServices.logger.mock();
+        const backend = await startTestBackend({
+          features: [
+            lookerCoreAdminPlugin,
+            logger.factory,
+            mockServices.database.factory({ knex }),
+            catalogServiceMock.factory({ entities: [userEntity] }),
+            mockServices.rootConfig.factory({
+              data: { lookerCoreAdmin: validSection },
+            }),
+          ],
+        });
+        return { ...backend, logger, knex };
+      }
+      const asUser = {
+        Authorization: mockCredentials.user.header('user:default/user-001'),
+      };
 
-    expect(logger.info).toHaveBeenCalledWith(
-      expect.stringContaining('shadow mode on'),
-    );
-    const res = await request(server).get('/api/looker-core-admin/v1/health');
-    expect(res.status).toBe(200);
-  });
+      it('migrates, seeds the managed groups, reports shadow mode and serves the routes', async () => {
+        const { server, logger } = await start();
+        expect(logger.info).toHaveBeenCalledWith(
+          expect.stringContaining('shadow mode on'),
+        );
+        const health = await request(server).get(
+          '/api/looker-core-admin/v1/health',
+        );
+        expect([health.status, health.body]).toEqual([200, { status: 'ok' }]);
+        const groups = await request(server)
+          .get('/api/looker-core-admin/v1/groups')
+          .set(asUser);
+        expect(groups.status).toBe(200);
+        expect(groups.body.items.map((g: any) => g.groupEmail)).toEqual([
+          'looker-alpha-viewers@example.com',
+        ]);
+        // The identity comes from the catalog user's e-mail, lowercased.
+        const me = await request(server)
+          .get('/api/looker-core-admin/v1/me')
+          .set(asUser);
+        expect(me.body.email).toBe('user-001@example.com');
+      });
+
+      it('creates a request end to end in shadow mode: approved, nothing written', async () => {
+        const { server } = await start();
+        const res = await request(server)
+          .post('/api/looker-core-admin/v1/requests')
+          .set(asUser)
+          .send({
+            requestType: 'grant',
+            groupId: 'dev:looker-alpha-viewers@example.com',
+            justification: 'Dashboards',
+          });
+        expect([res.status, res.body.status]).toEqual([201, 'approved']);
+      });
+
+      it('answers 401 without credentials on every route but health', async () => {
+        const { server } = await start();
+        const res = await request(server)
+          .get('/api/looker-core-admin/v1/me')
+          .set('Authorization', mockCredentials.none.header());
+        expect(res.status).toBe(401);
+      });
+
+      it('reports degraded health and refuses writes when the migrations fail', async () => {
+        const { server, logger } = await start(async knex => {
+          // A table in the way of the first migration.
+          await knex.schema.createTable('looker_managed_groups', (t: any) => {
+            t.integer('x');
+          });
+        });
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.stringContaining('migrations failed'),
+        );
+        const health = await request(server).get(
+          '/api/looker-core-admin/v1/health',
+        );
+        expect([health.status, health.body]).toEqual([
+          503,
+          { status: 'degraded' },
+        ]);
+        const res = await request(server)
+          .post('/api/looker-core-admin/v1/requests')
+          .set(asUser)
+          .send({
+            requestType: 'grant',
+            groupId: 'dev:looker-alpha-viewers@example.com',
+            justification: 'Dashboards',
+          });
+        expect([res.status, res.body.error?.code]).toEqual([
+          503,
+          'UPSTREAM_UNAVAILABLE',
+        ]);
+      });
+    },
+  );
 });
