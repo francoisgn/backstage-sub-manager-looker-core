@@ -1,3 +1,7 @@
+import {
+  configBoolean,
+  configNumber,
+} from '@belayline/backstage-plugin-gcp-core-common';
 import { z } from 'zod';
 import { LOOKER_CORE_ADMIN_CONFIG_ROOT as ROOT } from '../constants';
 import { LICENCE_TIERS, normalizeEmail } from '../model/types';
@@ -79,34 +83,18 @@ const email = z
   .toLowerCase()
   .pipe(z.email({ error: 'must be an e-mail address' }));
 /**
- * Backstage substitutes `${ENV_VAR}` as a string, so a key set from the environment arrives as "true" or "12".
- * A boolean is a real boolean or exactly "true"/"false"; anything else is an issue (fatal at start), never a silent
- * default, so a mistyped safety switch cannot fail open.
+ * Backstage substitutes `${ENV_VAR}` as a string, so a key set from the environment arrives as "true" or "12". The
+ * suite's strict helpers (gcp-core `configBoolean`, `configNumber`) accept a real value, "true"/"false" or a plain
+ * decimal string, and make anything else an issue (fatal at start), never a silent default: a mistyped safety switch
+ * cannot fail open. Keys stay optional here because their defaults depend on other keys (`shadowMode` and its
+ * deprecated alias `dryRun`, the per-licence-tier approval defaults); the defaults are applied after parsing.
  */
-const flag = z.union(
-  [z.boolean(), z.enum(['true', 'false']).transform(v => v === 'true')],
-  { error: 'must be true or false' },
-);
-/** A number, or a plain decimal string ("12", "12.5", "-1"); not "", "0x10", "1e3" nor padded. */
-const numeric = (inner: z.ZodNumber) =>
-  z
-    .union(
-      [
-        z.number(),
-        z
-          .string()
-          .regex(/^-?\d+(\.\d+)?$/)
-          .transform(Number),
-      ],
-      { error: 'must be a number' },
-    )
-    .pipe(inner);
-const nonNegInt = numeric(
-  z
-    .number()
-    .int({ error: 'must be a whole number' })
-    .min(0, { error: 'must be 0 or more' }),
-);
+const flag = configBoolean(false).optional();
+const nonNegInt = configNumber(0, { int: true, min: 0 });
+/** A required whole number: `configNumber` would give its default to an absent key. */
+const requiredNonNegInt = z
+  .custom(v => v !== undefined, { error: 'Required' })
+  .pipe(nonNegInt);
 const mockAlias = <T extends string>(values: readonly [T, ...T[]]) =>
   z
     .enum([...values, 'mock'] as [T | 'mock', ...(T | 'mock')[]])
@@ -142,18 +130,16 @@ const schema = z.strictObject({
         licenceTier: z
           .enum(LICENCE_TIERS as [LicenceTier, ...LicenceTier[]])
           .optional(),
-        monthlyUnitCost: numeric(
-          z.number().min(0, { error: 'must be 0 or more' }),
-        ).optional(),
+        monthlyUnitCost: configNumber(0, { min: 0 }).optional(),
         globalSeatCap: nonNegInt.optional(),
         requireApproval: flag.optional(),
         managerCanApprove: flag.optional(),
         inactivityPolicy: z
           .strictObject({
             graceDays: nonNegInt.optional(),
-            warn1Days: nonNegInt,
-            warn2Days: nonNegInt,
-            reclaimDays: nonNegInt,
+            warn1Days: requiredNonNegInt,
+            warn2Days: requiredNonNegInt,
+            reclaimDays: requiredNonNegInt,
           })
           .optional(),
       }),
@@ -163,13 +149,11 @@ const schema = z.strictObject({
     .strictObject({
       defaultApprovers: z.array(email).optional(),
       preApprovedDomains: z.array(z.string()).optional(),
-      minJustificationLength: numeric(
-        z
-          .number()
-          .int({ error: 'must be a whole number' })
-          .min(1, { error: 'must be 1 or more (a justification is mandatory)' })
-          .max(2000, { error: 'must be 2000 or less' }),
-      ).optional(),
+      minJustificationLength: configNumber(1, {
+        int: true,
+        min: 1,
+        max: 2000,
+      }).optional(),
       managedGroups: z
         .array(
           z.strictObject({

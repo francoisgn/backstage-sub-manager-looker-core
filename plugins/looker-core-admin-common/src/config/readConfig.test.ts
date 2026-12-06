@@ -349,6 +349,9 @@ describe('readLookerCoreAdminConfig', () => {
     it.each([
       ['true', true],
       ['false', false],
+      // The suite helper (gcp-core configBoolean) trims and ignores case.
+      [' TRUE ', true],
+      ['False', false],
     ])(
       'reads the exact string %p of every boolean key and numeric strings of every number key',
       (flag, value) => {
@@ -379,7 +382,7 @@ describe('readLookerCoreAdminConfig', () => {
       expect(r.configured && r.config?.shadowMode).toBe(false);
     });
 
-    it.each(['TRUE', 'yes', '1', '', ' true', 'off'])(
+    it.each(['yes', '1', '', 'off', '${LOOKER_SHADOW}', 'truee'])(
       'refuses the boolean string %p at start rather than defaulting (fails closed)',
       flag => {
         const raw = withStrings({ flag, num: '5' });
@@ -396,7 +399,7 @@ describe('readLookerCoreAdminConfig', () => {
       },
     );
 
-    it.each(['five', '', '5 ', '0x10', '1e3', 'NaN', '-'])(
+    it.each(['five', '', '0x10', '1e3', 'NaN', '-', '${SEAT_CAP}'])(
       'refuses the number string %p',
       num => {
         expect(paths(withStrings({ flag: 'true', num }))).toEqual([
@@ -420,6 +423,14 @@ describe('readLookerCoreAdminConfig', () => {
       expect(paths(raw)).toEqual([
         'lookerCoreAdmin.tiers.viewer.globalSeatCap',
         'lookerCoreAdmin.governance.managedGroups[0].seatCap',
+      ]);
+    });
+
+    it('still requires the inactivity thresholds (no default from the strict number helper)', () => {
+      const raw = base();
+      delete raw.tiers.viewer.inactivityPolicy.warn1Days;
+      expect(paths(raw)).toEqual([
+        'lookerCoreAdmin.tiers.viewer.inactivityPolicy.warn1Days',
       ]);
     });
 
