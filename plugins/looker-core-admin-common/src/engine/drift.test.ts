@@ -174,7 +174,9 @@ describe('detectDrift', () => {
 
   it('reports a user removed from a higher group, still in a lower one, as pending sign-in until they sign in', () => {
     const s = snapshot({
-      recentRemovals: [{ email: 'user-001@example.com', removedAt: daysAgo(1) }],
+      recentRemovals: [
+        { email: 'user-001@example.com', removedAt: daysAgo(1) },
+      ],
     });
     s.lookerUsers[0].effectiveTier = 'developer';
     s.lookerUsers[0].lastLoginAt = daysAgo(3);
@@ -189,7 +191,9 @@ describe('detectDrift', () => {
 
   it('flags an unmanaged user who signed in after being removed', () => {
     const s = snapshot({
-      recentRemovals: [{ email: 'user-010@example.com', removedAt: daysAgo(3) }],
+      recentRemovals: [
+        { email: 'user-010@example.com', removedAt: daysAgo(3) },
+      ],
     });
     s.lookerUsers.push({
       email: 'user-010@example.com',
@@ -206,7 +210,10 @@ describe('detectDrift', () => {
     s.iamBindings!.push(
       { role: 'roles/looker.viewer', member: 'user:user-020@example.com' },
       { role: 'roles/looker.admin', member: 'User:user-021@example.com' },
-      { role: 'roles/looker.schemaViewer', member: 'user:user-022@example.com' },
+      {
+        role: 'roles/looker.schemaViewer',
+        member: 'user:user-022@example.com',
+      },
     );
     expect(types(s)).toEqual([
       'direct_iam_binding:user-020@example.com',

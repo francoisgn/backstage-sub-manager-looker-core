@@ -58,7 +58,8 @@ export function evaluateInactivity(
   );
   // Activity before this seat was provisioned (an earlier seat, re-granted later) never shortens the notice.
   const lastActivity = Math.max(ms(seat.provisionedAt), ...activity);
-  const lastRealActivity = activity.length > 0 ? Math.max(...activity) : Number.NaN;
+  const lastRealActivity =
+    activity.length > 0 ? Math.max(...activity) : Number.NaN;
   const idleDays = Math.max(0, Math.floor((now - lastActivity) / DAY_MS));
   const decide = (action: InactivityAction) => ({ action, idleDays });
 
@@ -70,10 +71,7 @@ export function evaluateInactivity(
   const warnings = [ms(seat.warn1SentAt), ms(seat.warn2SentAt)].filter(
     t => !Number.isNaN(t),
   );
-  if (
-    warnings.length > 0 &&
-    lastRealActivity > Math.min(...warnings)
-  ) {
+  if (warnings.length > 0 && lastRealActivity > Math.min(...warnings)) {
     return decide('reset_warnings');
   }
   if (seat.warn2SentAt) {

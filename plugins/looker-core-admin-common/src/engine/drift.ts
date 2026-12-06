@@ -106,7 +106,9 @@ export function detectDrift(s: DriftSnapshot, now: number): DriftResult {
   const awaitingSignIn = (email: string, user: { lastLoginAt?: string }) => {
     const removed = removedAt.get(email);
     if (removed === undefined) return false;
-    const lastLogin = user.lastLoginAt ? Date.parse(user.lastLoginAt) : Number.NaN;
+    const lastLogin = user.lastLoginAt
+      ? Date.parse(user.lastLoginAt)
+      : Number.NaN;
     return Number.isNaN(lastLogin) || lastLogin < removed;
   };
 
@@ -124,7 +126,9 @@ export function detectDrift(s: DriftSnapshot, now: number): DriftResult {
     if (awaitingSignIn(email, user)) {
       pendingSignIn.push(email);
     } else if (granted === undefined) {
-      add('unmanaged_looker_user', email, { effectiveTier: user.effectiveTier });
+      add('unmanaged_looker_user', email, {
+        effectiveTier: user.effectiveTier,
+      });
     } else {
       add('tier_mismatch', email, { effectiveTier: user.effectiveTier });
     }
@@ -132,8 +136,14 @@ export function detectDrift(s: DriftSnapshot, now: number): DriftResult {
 
   for (const binding of s.iamBindings ?? []) {
     const [kind, ...rest] = binding.member.split(':');
-    if (SIGN_IN_ROLES.has(binding.role) && kind.toLowerCase() === 'user' && rest.length) {
-      add('direct_iam_binding', normalizeEmail(rest.join(':')), { role: binding.role });
+    if (
+      SIGN_IN_ROLES.has(binding.role) &&
+      kind.toLowerCase() === 'user' &&
+      rest.length
+    ) {
+      add('direct_iam_binding', normalizeEmail(rest.join(':')), {
+        role: binding.role,
+      });
     }
   }
 
