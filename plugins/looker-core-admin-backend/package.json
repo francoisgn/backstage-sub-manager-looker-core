@@ -38,6 +38,8 @@
   },
   "dependencies": {
     "@backstage/backend-plugin-api": "^1.12.0",
+    "@belayline/backstage-plugin-gcp-core-common": "git+https://github.com/francoisgn/backstage-gcp-core-specs.git#workspace=@belayline/backstage-plugin-gcp-core-common&commit=91b3493370ae11ecd2a92c07b43fdf50a9286318",
+    "@belayline/backstage-plugin-gcp-core-node": "git+https://github.com/francoisgn/backstage-gcp-core-specs.git#workspace=@belayline/backstage-plugin-gcp-core-node&commit=91b3493370ae11ecd2a92c07b43fdf50a9286318",
     "@belayline/backstage-plugin-looker-core-admin-common": "workspace:^",
     "express": "^4.22.1",
     "knex": "^3.1.0",
