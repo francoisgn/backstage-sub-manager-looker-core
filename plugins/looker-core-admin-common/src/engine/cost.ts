@@ -78,6 +78,8 @@ function emptyRow(key: string): SeatRow {
   };
 }
 
+const toCents = (amount: number) => Math.round(amount * 100) / 100;
+
 function addSeat(row: SeatRow, idleDays: number | null, cost: number | null) {
   row.seats += 1;
   if (idleDays !== null && idleDays > 30) row.idleOver30 += 1;
@@ -85,9 +87,22 @@ function addSeat(row: SeatRow, idleDays: number | null, cost: number | null) {
   if (cost === null) {
     row.unpricedSeats += 1;
   } else {
-    row.monthlyCost = (row.monthlyCost ?? 0) + cost;
-    row.annualCost = row.monthlyCost * 12;
+    // Money in cents: float sums would leak (3 × 0.1 = 0.30000000000000004).
+    row.monthlyCost = toCents((row.monthlyCost ?? 0) + cost);
+    row.annualCost = toCents(row.monthlyCost * 12);
   }
+}
+
+function emptyTierRow(key: string, policy: TierPolicy | undefined): TierRow {
+  return {
+    ...emptyRow(key),
+    licenceTier: policy?.licenceTier ?? 'viewer',
+    cap:
+      policy?.globalSeatCap && policy.globalSeatCap > 0
+        ? policy.globalSeatCap
+        : null,
+    utilisation: null,
+  };
 }
 
 const sortRows = <T extends SeatRow>(rows: Iterable<T>) =>
@@ -125,6 +140,10 @@ export function summariseSeats(
     }
     return r;
   };
+  // Every configured tier has a row, so "seats vs caps" shows a tier with no seat yet.
+  for (const [id, policy] of Object.entries(tiers)) {
+    byTier.set(id, emptyTierRow(id, policy));
+  }
   for (const m of memberships) {
     const group = groupById.get(m.groupId);
     if (!group || !SEAT_STATUSES.has(m.status)) continue;
@@ -135,18 +154,9 @@ export function summariseSeats(
       ? tiers[group.roleTier]
       : undefined;
     const cost = unitCostOf(group.roleTier, tiers);
-    const tierRow = row(byTier, group.roleTier, () => {
-      const cap =
-        tierPolicy?.globalSeatCap && tierPolicy.globalSeatCap > 0
-          ? tierPolicy.globalSeatCap
-          : null;
-      return {
-        ...emptyRow(group.roleTier),
-        licenceTier: tierPolicy?.licenceTier ?? 'viewer',
-        cap,
-        utilisation: null,
-      };
-    });
+    const tierRow = row(byTier, group.roleTier, () =>
+      emptyTierRow(group.roleTier, tierPolicy),
+    );
     addSeat(tierRow, m.idleDays, cost);
     addSeat(
       row(byDomain, group.domain, () => emptyRow(group.domain)),

@@ -156,3 +156,37 @@ describe('summariseSeats', () => {
     ).toBe(0);
   });
 });
+
+describe('summariseSeats at the edges', () => {
+  it('rounds costs to cents instead of leaking float sums', () => {
+    const cheap = { viewer: tier({ id: 'viewer', monthlyUnitCost: 0.1 }) };
+    const s = summariseSeats(
+      [m('gA-v', 1), m('gA-v', 1), m('gA-v', 1)],
+      [groups[0]],
+      cheap,
+    );
+    expect(s.totals.monthlyCost).toBe(0.3);
+    expect(s.totals.annualCost).toBe(3.6);
+    expect(s.byTier[0].monthlyCost).toBe(0.3);
+  });
+
+  it('lists every configured tier, with no seat, against its cap', () => {
+    const s = summariseSeats([], groups, tiers);
+    expect(s.byTier.map(r => [r.key, r.seats, r.cap])).toEqual([
+      ['conversational_analytics', 0, null],
+      ['developer', 0, null],
+      ['standard', 0, null],
+      ['viewer', 0, 4],
+    ]);
+    expect(s.byTier.find(r => r.key === 'viewer')!.utilisation).toBe(0);
+  });
+
+  it('counts a seat idle more than 30 (and 60) days, not at exactly 30 (and 60)', () => {
+    const s = summariseSeats(
+      [m('gA-v', 30), m('gA-v', 31), m('gA-v', 60), m('gA-v', 61)],
+      [groups[0]],
+      tiers,
+    );
+    expect([s.totals.idleOver30, s.totals.idleOver60]).toEqual([3, 1]);
+  });
+});
