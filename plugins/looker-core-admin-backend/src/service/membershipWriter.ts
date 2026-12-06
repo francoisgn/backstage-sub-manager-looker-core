@@ -1,0 +1,84 @@
+import type { LoggerService } from '@backstage/backend-plugin-api';
+import {
+  shadowWrite,
+  type AuditLog,
+  type CloudIdentityGroupsClient,
+} from '@belayline/backstage-plugin-gcp-core-node';
+import {
+  normalizeEmail,
+  type ManagedGroup,
+} from '@belayline/backstage-plugin-looker-core-admin-common';
+
+/** The group is not an active entry of the managed registry: the write never reaches Cloud Identity. @public */
+export class NotManagedGroupError extends Error {
+  readonly name = 'NotManagedGroupError';
+}
+
+/** @public */
+export interface MembershipOperation {
+  groupId: string;
+  email: string;
+  /** Lowercased e-mail of the person acting, or `system:<job>`. */
+  actor: string;
+  reason?: string;
+  ticketRef?: string;
+  /** Extra audit details (request id, replacement id); never a token or a directory payload. */
+  details?: Record<string, unknown>;
+}
+
+/** @public */
+export interface MembershipWriter {
+  add(op: MembershipOperation): Promise<{ executed: boolean }>;
+  remove(op: MembershipOperation): Promise<{ executed: boolean }>;
+}
+
+/**
+ * The only path from the plugin to a Cloud Identity write (spec §3.1, SUITE.md §5 Writes). It refuses any group
+ * outside the active managed registry, then goes through gcp-core `shadowWrite()`: in shadow mode nothing is
+ * called and one `shadow_skip` row is audited; otherwise the client is called once and the outcome is audited.
+ * Shadow mode is decided per environment (`lookerCoreAdmin.shadowMode` or the environment's own).
+ *
+ * @public
+ */
+export function createMembershipWriter(options: {
+  groupsClient: CloudIdentityGroupsClient;
+  audit: AuditLog;
+  logger: LoggerService;
+  shadowModeFor: (env: string) => boolean;
+  getGroup: (id: string) => Promise<ManagedGroup | undefined>;
+}): MembershipWriter {
+  const write = async (kind: 'add' | 'remove', op: MembershipOperation) => {
+    const group = await options.getGroup(op.groupId);
+    if (!group || !group.active) {
+      throw new NotManagedGroupError(
+        `group ${op.groupId} is not an active managed group`,
+      );
+    }
+    const member = normalizeEmail(op.email);
+    const result = await shadowWrite({
+      shadowMode: options.shadowModeFor(group.env),
+      logger: options.logger,
+      action: `looker.membership.${kind}`,
+      target: member,
+      actor: normalizeEmail(op.actor),
+      audit: options.audit,
+      reason: op.reason,
+      ticketRef: op.ticketRef,
+      details: {
+        ...op.details,
+        groupId: group.id,
+        groupEmail: group.groupEmail,
+        env: group.env,
+      },
+      write: () =>
+        kind === 'add'
+          ? options.groupsClient.addMember(group.groupEmail, member)
+          : options.groupsClient.removeMember(group.groupEmail, member),
+    });
+    return { executed: result.executed };
+  };
+  return {
+    add: op => write('add', op),
+    remove: op => write('remove', op),
+  };
+}
