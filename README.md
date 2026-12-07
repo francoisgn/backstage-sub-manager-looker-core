@@ -20,8 +20,8 @@
 which tier, idle seats stay paid for, and direct grants bypass governance. This plugin turns access into a
 Backstage self-service: request, approve, swap a seat, see your team's seats and their cost, and let scheduled jobs
 reclaim idle seats and flag drift, all through managed Google Groups and a **read-only** Looker API user. Writes
-start in **shadow mode**. Status: **pre-alpha, scaffold only** (see [Progress](#progress)). Part of the Belayline
-GCP suite.
+start in **shadow mode**. Status: **pre-alpha, scaffold only** (see [Progress](#progress)). Part of the
+[GCP plugin suite for Backstage](https://github.com/gcp-backstage-plugins).
 
 ## What it changes, concretely
 
