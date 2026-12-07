@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import type { TelemetryRecorder } from '@belayline/backstage-plugin-gcp-core-node';
-import type { TelemetryOrigin } from '@belayline/backstage-plugin-gcp-core-common';
-import { normalizeEmail } from '@belayline/backstage-plugin-looker-core-admin-common';
+import type { TelemetryRecorder } from '@gcp-backstage/backstage-plugin-gcp-core-node';
+import type { TelemetryOrigin } from '@gcp-backstage/backstage-plugin-gcp-core-common';
+import { normalizeEmail } from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
 import {
   LookerApiError,
   type LookerApiClient,

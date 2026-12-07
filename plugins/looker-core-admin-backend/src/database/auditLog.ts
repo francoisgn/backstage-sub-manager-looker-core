@@ -1,10 +1,10 @@
 import type { Knex } from 'knex';
-import type { AuditEntry } from '@belayline/backstage-plugin-gcp-core-common';
+import type { AuditEntry } from '@gcp-backstage/backstage-plugin-gcp-core-common';
 import {
   createDatabaseAuditLog,
   type AuditLog,
   type AuditQuery,
-} from '@belayline/backstage-plugin-gcp-core-node';
+} from '@gcp-backstage/backstage-plugin-gcp-core-node';
 import { LOOKER_TABLES } from './migrations';
 
 /**

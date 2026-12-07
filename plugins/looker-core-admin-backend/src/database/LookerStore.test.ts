@@ -1,6 +1,6 @@
 import { TestDatabases } from '@backstage/backend-test-utils';
 import type { Knex } from 'knex';
-import { createDatabaseTelemetryRecorder } from '@belayline/backstage-plugin-gcp-core-node';
+import { createDatabaseTelemetryRecorder } from '@gcp-backstage/backstage-plugin-gcp-core-node';
 import {
   LOOKER_TABLES,
   migrateDown,

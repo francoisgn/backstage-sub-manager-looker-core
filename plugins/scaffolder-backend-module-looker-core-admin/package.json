@@ -1,5 +1,5 @@
 {
-  "name": "@belayline/backstage-plugin-scaffolder-backend-module-looker-core-admin",
+  "name": "@gcp-backstage/backstage-plugin-scaffolder-backend-module-looker-core-admin",
   "version": "0.0.0",
   "license": "Apache-2.0",
   "private": true,
@@ -28,7 +28,7 @@
   "dependencies": {
     "@backstage/backend-plugin-api": "^1.12.0",
     "@backstage/plugin-scaffolder-node": "^1.0.1",
-    "@belayline/backstage-plugin-looker-core-admin-common": "workspace:^"
+    "@gcp-backstage/backstage-plugin-looker-core-admin-common": "workspace:^"
   },
   "devDependencies": {
     "@backstage/backend-test-utils": "^1.12.0",

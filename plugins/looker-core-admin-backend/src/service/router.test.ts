@@ -4,12 +4,12 @@ import {
   TestDatabases,
 } from '@backstage/backend-test-utils';
 import { AuthorizeResult } from '@backstage/plugin-permission-common';
-import { createSimulatedCloudIdentityGroupsClient } from '@belayline/backstage-plugin-gcp-core-node';
+import { createSimulatedCloudIdentityGroupsClient } from '@gcp-backstage/backstage-plugin-gcp-core-node';
 import {
   errorEnvelopeSchema,
   readLookerCoreAdminConfig,
   type LookerCoreAdminConfig,
-} from '@belayline/backstage-plugin-looker-core-admin-common';
+} from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
 import express from 'express';
 import type { Knex } from 'knex';
 import request from 'supertest';

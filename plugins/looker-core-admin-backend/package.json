@@ -1,5 +1,5 @@
 {
-  "name": "@belayline/backstage-plugin-looker-core-admin-backend",
+  "name": "@gcp-backstage/backstage-plugin-looker-core-admin-backend",
   "version": "0.0.0",
   "license": "Apache-2.0",
   "private": true,
@@ -24,10 +24,10 @@
     "role": "backend-plugin",
     "pluginId": "looker-core-admin",
     "pluginPackages": [
-      "@belayline/backstage-plugin-looker-core-admin",
-      "@belayline/backstage-plugin-looker-core-admin-backend",
-      "@belayline/backstage-plugin-looker-core-admin-common",
-      "@belayline/backstage-plugin-scaffolder-backend-module-looker-core-admin"
+      "@gcp-backstage/backstage-plugin-looker-core-admin",
+      "@gcp-backstage/backstage-plugin-looker-core-admin-backend",
+      "@gcp-backstage/backstage-plugin-looker-core-admin-common",
+      "@gcp-backstage/backstage-plugin-scaffolder-backend-module-looker-core-admin"
     ]
   },
   "scripts": {
@@ -40,9 +40,9 @@
     "@backstage/backend-plugin-api": "^1.12.0",
     "@backstage/plugin-catalog-node": "^3.0.0",
     "@backstage/plugin-permission-common": "^0.9.13",
-    "@belayline/backstage-plugin-gcp-core-common": "git+https://github.com/francoisgn/backstage-gcp-core-specs.git#workspace=@belayline/backstage-plugin-gcp-core-common&commit=883d29201ea63ee37084928fb522cbad9881b490",
-    "@belayline/backstage-plugin-gcp-core-node": "git+https://github.com/francoisgn/backstage-gcp-core-specs.git#workspace=@belayline/backstage-plugin-gcp-core-node&commit=883d29201ea63ee37084928fb522cbad9881b490",
-    "@belayline/backstage-plugin-looker-core-admin-common": "workspace:^",
+    "@gcp-backstage/backstage-plugin-gcp-core-common": "git+https://github.com/gcp-backstage-plugins/backstage-gcp-core.git#workspace=@gcp-backstage/backstage-plugin-gcp-core-common&commit=e679b25a4cf0d59b6817dd066b7e7ac22e3ce9fb",
+    "@gcp-backstage/backstage-plugin-gcp-core-node": "git+https://github.com/gcp-backstage-plugins/backstage-gcp-core.git#workspace=@gcp-backstage/backstage-plugin-gcp-core-node&commit=e679b25a4cf0d59b6817dd066b7e7ac22e3ce9fb",
+    "@gcp-backstage/backstage-plugin-looker-core-admin-common": "workspace:^",
     "express": "^4.22.1",
     "knex": "^3.1.0",
     "zod": "^4.6.7"

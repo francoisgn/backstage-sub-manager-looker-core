@@ -3,11 +3,11 @@ import {
   shadowWrite,
   type AuditLog,
   type CloudIdentityGroupsClient,
-} from '@belayline/backstage-plugin-gcp-core-node';
+} from '@gcp-backstage/backstage-plugin-gcp-core-node';
 import {
   normalizeEmail,
   type ManagedGroup,
-} from '@belayline/backstage-plugin-looker-core-admin-common';
+} from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
 
 /** The group is not an active entry of the managed registry: the write never reaches Cloud Identity. @public */
 export class NotManagedGroupError extends Error {

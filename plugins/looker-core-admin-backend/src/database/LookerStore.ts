@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Knex } from 'knex';
-import { advisoryLockKeys } from '@belayline/backstage-plugin-gcp-core-node';
+import { advisoryLockKeys } from '@gcp-backstage/backstage-plugin-gcp-core-node';
 import {
   normalizeEmail,
   type DriftFindingType,
@@ -8,8 +8,8 @@ import {
   type ManagedGroup,
   type MembershipStatus,
   type RequestStatus,
-} from '@belayline/backstage-plugin-looker-core-admin-common';
-import type { AuditEntry } from '@belayline/backstage-plugin-gcp-core-common';
+} from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
+import type { AuditEntry } from '@gcp-backstage/backstage-plugin-gcp-core-common';
 import { createLookerAuditLog } from './auditLog';
 import { LOOKER_TABLES as T, SEAT_STATUSES } from './migrations';
 

@@ -1,7 +1,7 @@
 import {
   detectDrift,
   effectiveLicenceTier,
-} from '@belayline/backstage-plugin-looker-core-admin-common';
+} from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
 import { createLiveLookerApiClient } from './liveClient';
 import {
   SIMULATED_ACTIVITY_FIELDS,

@@ -1,9 +1,9 @@
 import { mockServices, TestDatabases } from '@backstage/backend-test-utils';
-import { createSimulatedCloudIdentityGroupsClient } from '@belayline/backstage-plugin-gcp-core-node';
+import { createSimulatedCloudIdentityGroupsClient } from '@gcp-backstage/backstage-plugin-gcp-core-node';
 import {
   readLookerCoreAdminConfig,
   type LookerCoreAdminConfig,
-} from '@belayline/backstage-plugin-looker-core-admin-common';
+} from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
 import type { Knex } from 'knex';
 import { createLookerAuditLog } from '../database/auditLog';
 import { LookerStore } from '../database/LookerStore';

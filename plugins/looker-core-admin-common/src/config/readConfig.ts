@@ -1,7 +1,7 @@
 import {
   configBoolean,
   configNumber,
-} from '@belayline/backstage-plugin-gcp-core-common';
+} from '@gcp-backstage/backstage-plugin-gcp-core-common';
 import { z } from 'zod';
 import { LOOKER_CORE_ADMIN_CONFIG_ROOT as ROOT } from '../constants';
 import { LICENCE_TIERS, normalizeEmail } from '../model/types';

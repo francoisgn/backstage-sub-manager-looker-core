@@ -12,7 +12,7 @@ import {
 import {
   toCsvStream,
   withAdvisoryLock,
-} from '@belayline/backstage-plugin-gcp-core-node';
+} from '@gcp-backstage/backstage-plugin-gcp-core-node';
 import {
   approveRequestBodySchema,
   auditQuerySchema,
@@ -35,7 +35,7 @@ import {
   unitCostOf,
   zodErrorDetails,
   type LookerCoreAdminConfig,
-} from '@belayline/backstage-plugin-looker-core-admin-common';
+} from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
 import express, {
   type NextFunction,
   type Request,

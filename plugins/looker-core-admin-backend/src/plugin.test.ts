@@ -6,8 +6,8 @@ import {
 } from '@backstage/backend-test-utils';
 import { catalogServiceMock } from '@backstage/plugin-catalog-node/testUtils';
 import request from 'supertest';
-import { lookerCoreAdminPlugin, providerProblems } from './plugin';
-import { readLookerCoreAdminConfig } from '@belayline/backstage-plugin-looker-core-admin-common';
+import { activityFor, lookerCoreAdminPlugin, providerProblems } from './plugin';
+import { readLookerCoreAdminConfig } from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
 
 jest.setTimeout(60_000);
 const databases = TestDatabases.create({ ids: ['POSTGRES_16'] });
@@ -341,4 +341,51 @@ describe('providerProblems', () => {
       expect(problems.join('\n')).toContain(expected ?? '');
     },
   );
+});
+
+describe('activityFor', () => {
+  const cfg = (() => {
+    const r = readLookerCoreAdminConfig(
+      { ...validSection, providers: { directory: { mode: 'gcp-core' } } },
+      { production: false },
+    );
+    if (!r.configured || !r.config) throw new Error(JSON.stringify(r));
+    return r.config;
+  })();
+  const gcpCoreWith = (getAccount: (email: string) => Promise<unknown>) =>
+    ({ directory: { getAccount } } as any);
+
+  it.each([
+    ['active', 'active'],
+    ['inactive', 'inactive'],
+    // gcp-core names the account but cannot say (an unlisted status): never reduced to inactive.
+    ['unknown', 'unknown'],
+  ] as const)(
+    'passes the activity %s of a named account through as %s',
+    async (activity, expected) => {
+      const of = activityFor(
+        cfg,
+        gcpCoreWith(async email => ({ email, activity, attributes: {} })),
+      );
+      await expect(of('user-001@example.com')).resolves.toBe(expected);
+    },
+  );
+
+  it('answers unknown for an account the directory does not know', async () => {
+    const of = activityFor(
+      cfg,
+      gcpCoreWith(async () => undefined),
+    );
+    await expect(of('user-001@example.com')).resolves.toBe('unknown');
+  });
+
+  it('lets a lookup error propagate (the service logs it and treats it as unknown)', async () => {
+    const of = activityFor(
+      cfg,
+      gcpCoreWith(async () => {
+        throw new Error('outage');
+      }),
+    );
+    await expect(of('user-001@example.com')).rejects.toThrow('outage');
+  });
 });

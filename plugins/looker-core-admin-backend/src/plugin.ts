@@ -9,14 +9,14 @@ import {
   gcpCoreServiceRef,
   type CloudIdentityGroupsClient,
   type GcpCoreService,
-} from '@belayline/backstage-plugin-gcp-core-node';
+} from '@gcp-backstage/backstage-plugin-gcp-core-node';
 import {
   LOOKER_CORE_ADMIN_CONFIG_ROOT,
   LOOKER_CORE_ADMIN_PLUGIN_ID,
   lookerCoreAdminPermissions,
   readLookerCoreAdminConfig,
   type LookerCoreAdminConfig,
-} from '@belayline/backstage-plugin-looker-core-admin-common';
+} from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
 import { Router } from 'express';
 import { createLookerAuditLog } from './database/auditLog';
 import { LookerStore } from './database/LookerStore';
@@ -177,10 +177,11 @@ function groupsClientFor(
 /**
  * Directory activity of an account (`AccessService` decides what each outcome allows): gcp-core's directory
  * provider (`gcpCore.directory.mode`) unless `providers.directory.mode` is `simulated` (everyone active, refused with
- * live writes by the config reader, in every environment). An account the directory does not know is `unknown`, never
- * `inactive`; a lookup error propagates and the service treats it as `unknown`.
+ * live writes by the config reader, in every environment). An account the directory does not know, or names without a
+ * status it can map, is `unknown`, never `inactive`; a lookup error propagates and the service treats it as `unknown`.
+ * Exported for tests.
  */
-function activityFor(
+export function activityFor(
   cfg: LookerCoreAdminConfig,
   gcpCore: GcpCoreService,
 ): (email: string) => Promise<DirectoryActivity> {
@@ -188,7 +189,8 @@ function activityFor(
   return async (email: string) => {
     const account = await gcpCore.directory.getAccount(email);
     if (!account) return 'unknown';
-    return account.active ? 'active' : 'inactive';
+    // gcp-core's tri-state, passed through: a named account whose status the directory cannot map stays `unknown`.
+    return account.activity;
   };
 }
 

@@ -3,10 +3,10 @@
 const boundary = require('../../scripts/eslint-import-boundary.cjs');
 
 module.exports = boundary(__dirname, [
-  '@belayline/backstage-plugin-looker-core-admin',
-  '@belayline/backstage-plugin-looker-core-admin/**',
-  '@belayline/backstage-plugin-looker-core-admin-backend',
-  '@belayline/backstage-plugin-looker-core-admin-backend/**',
+  '@gcp-backstage/backstage-plugin-looker-core-admin',
+  '@gcp-backstage/backstage-plugin-looker-core-admin/**',
+  '@gcp-backstage/backstage-plugin-looker-core-admin-backend',
+  '@gcp-backstage/backstage-plugin-looker-core-admin-backend/**',
   '@backstage/core-*',
   '@backstage/core-*/**',
   '@backstage/frontend-*',

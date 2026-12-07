@@ -2,7 +2,7 @@ import {
   DEFAULT_ACTIVITY_QUERY,
   type DriftFindingType,
   type LicenceTier,
-} from '@belayline/backstage-plugin-looker-core-admin-common';
+} from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
 import {
   LookerApiError,
   type LookerApiClient,

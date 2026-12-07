@@ -75,6 +75,10 @@ Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become 
   backend; so does `providers.directory.mode` `catalog` or `gcp-core` without the matching `gcpCore.directory.mode`,
   and a `simulated` directory with live writes, in every environment. Switch `providers.cloudIdentity.mode`,
   `providers.directory.mode` and the `gcpCore` modes together, then `shadowMode`.
+- With `providers.directory.mode: gcp-core` and gcp-core's `http` directory, list your directory's leaver values in
+  gcp-core's `inactiveValues` (gcp-core `HOW_TO_INTEGRATE.md`): a status in neither list is `unknown`, never
+  `inactive`, so a request for that account is refused as "directory unavailable" and an approved grant waits instead
+  of being rejected as `TARGET_INACTIVE`.
 
 ## Phase 3. IAM and Looker API access
 

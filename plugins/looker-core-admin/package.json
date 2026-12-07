@@ -1,5 +1,5 @@
 {
-  "name": "@belayline/backstage-plugin-looker-core-admin",
+  "name": "@gcp-backstage/backstage-plugin-looker-core-admin",
   "version": "0.0.0",
   "license": "Apache-2.0",
   "private": true,
@@ -29,10 +29,10 @@
     "role": "frontend-plugin",
     "pluginId": "looker-core-admin",
     "pluginPackages": [
-      "@belayline/backstage-plugin-looker-core-admin",
-      "@belayline/backstage-plugin-looker-core-admin-backend",
-      "@belayline/backstage-plugin-looker-core-admin-common",
-      "@belayline/backstage-plugin-scaffolder-backend-module-looker-core-admin"
+      "@gcp-backstage/backstage-plugin-looker-core-admin",
+      "@gcp-backstage/backstage-plugin-looker-core-admin-backend",
+      "@gcp-backstage/backstage-plugin-looker-core-admin-common",
+      "@gcp-backstage/backstage-plugin-scaffolder-backend-module-looker-core-admin"
     ]
   },
   "sideEffects": false,
@@ -44,7 +44,7 @@
   },
   "dependencies": {
     "@backstage/frontend-plugin-api": "^1.0.0",
-    "@belayline/backstage-plugin-looker-core-admin-common": "workspace:^"
+    "@gcp-backstage/backstage-plugin-looker-core-admin-common": "workspace:^"
   },
   "peerDependencies": {
     "react": "^18.0.0",

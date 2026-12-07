@@ -14,7 +14,7 @@ import {
   type ReplacementBody,
   type SeatState,
   type TierPolicy,
-} from '@belayline/backstage-plugin-looker-core-admin-common';
+} from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
 import type { LookerStore, StoredRequest } from '../database/LookerStore';
 import type { MembershipWriter } from './membershipWriter';
 

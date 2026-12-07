@@ -1,4 +1,4 @@
-import { createInMemoryTelemetryRecorder } from '@belayline/backstage-plugin-gcp-core-node';
+import { createInMemoryTelemetryRecorder } from '@gcp-backstage/backstage-plugin-gcp-core-node';
 import { createLiveLookerApiClient } from './liveClient';
 import { LookerApiError } from './types';
 

@@ -2,7 +2,7 @@ import type { Knex } from 'knex';
 import {
   ensureAuditLogTable,
   ensureTelemetryTable,
-} from '@belayline/backstage-plugin-gcp-core-node';
+} from '@gcp-backstage/backstage-plugin-gcp-core-node';
 
 /**
  * Tables of the plugin, prefixed `looker_` (ADR 0003: suite audit and telemetry tables, plus the spec §5.1 tables).

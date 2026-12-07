@@ -2,8 +2,8 @@ import { mockServices } from '@backstage/backend-test-utils';
 import {
   createInMemoryAuditLog,
   createSimulatedCloudIdentityGroupsClient,
-} from '@belayline/backstage-plugin-gcp-core-node';
-import type { ManagedGroup } from '@belayline/backstage-plugin-looker-core-admin-common';
+} from '@gcp-backstage/backstage-plugin-gcp-core-node';
+import type { ManagedGroup } from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
 import {
   createMembershipWriter,
   NotManagedGroupError,
