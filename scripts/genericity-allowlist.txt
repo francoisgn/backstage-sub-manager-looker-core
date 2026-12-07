@@ -9,9 +9,11 @@ url-host  *  cloud.google.com  # Looker pricing page and Google Cloud documentat
 url-host  *  backstage.io  # Backstage official documentation
 url-host  *  docs.github.com  # GitHub official documentation
 url-host  *  yarnpkg.com  # Yarn official documentation
+url-host  *  www.postgresql.org  # PostgreSQL 16 official documentation (error codes, advisory locks)
 url-host  .coderabbit.yaml  docs.coderabbit.ai  # CodeRabbit configuration reference cited by its configuration file
 # GitHub: one entry per owner (the text is github.com/<owner>), so no adopter organisation slips in.
-url-host  *  github.com/francoisgn  # this project's upstream, its suite siblings and the Belayline harness
+url-host  *  github.com/francoisgn  # the Belayline harness and the former names of this repository and its siblings
+url-host  *  github.com/gcp-backstage-plugins  # the organization of the suite: this repository and its sibling plugins (transferred 2026-12-06)
 url-host  scripts/genericity-check.py  github.com/google-github-actions  # source of the project_id input format
 # Fixed public identifiers that are product facts, not adopter values.
 url-host  README.md  img.shields.io  # README technology badges (harness README standard)
@@ -27,3 +29,4 @@ email  .github/workflows/harness-sync.yml  41898282+github-actions[bot]@users.no
 # The specification is the operator's intent, kept verbatim; its example project ids use the fictitious "acme" name.
 gcp-project-id  docs/spec/looker-core-admin-spec.md  acme-looker-core-dev  # fictitious example of the specification (intent kept verbatim)
 gcp-project-id  docs/spec/looker-core-admin-spec.md  acme-looker-core-prod  # fictitious example of the specification (intent kept verbatim)
+url-host  plugins/*/src/*  expressjs.com  # official Express API documentation, cited for the express.json() error behaviour
