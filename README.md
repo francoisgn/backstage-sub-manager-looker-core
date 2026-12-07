@@ -2,7 +2,7 @@
 
 ![Looker Core admin, open-source plug-in for Backstage: self-service access, seat tiers and FinOps for Looker (Google Cloud core)](docs/assets/banner.png)
 
-[![CI](https://github.com/francoisgn/backstage-sub-manager-looker-core/actions/workflows/ci.yml/badge.svg)](https://github.com/francoisgn/backstage-sub-manager-looker-core/actions/workflows/ci.yml)
+[![CI](https://github.com/gcp-backstage-plugins/backstage-looker-core-admin/actions/workflows/ci.yml/badge.svg)](https://github.com/gcp-backstage-plugins/backstage-looker-core-admin/actions/workflows/ci.yml)
 ![Backstage](https://img.shields.io/badge/Backstage-1.57.4-9BF0E1?logo=backstage&logoColor=black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-plugin_code-3178C6?logo=typescript&logoColor=white)
 ![Looker (Google Cloud core)](https://img.shields.io/badge/Looker-Google_Cloud_core-4285F4?logo=looker&logoColor=white)
@@ -20,8 +20,8 @@
 which tier, idle seats stay paid for, and direct grants bypass governance. This plugin turns access into a
 Backstage self-service: request, approve, swap a seat, see your team's seats and their cost, and let scheduled jobs
 reclaim idle seats and flag drift, all through managed Google Groups and a **read-only** Looker API user. Writes
-start in **shadow mode**. Status: **pre-alpha, scaffold only** (see [Progress](#progress)). Part of the Belayline
-GCP suite.
+start in **shadow mode**. Status: **pre-alpha, scaffold only** (see [Progress](#progress)). Part of the
+[GCP plugin suite for Backstage](https://github.com/gcp-backstage-plugins).
 
 ## What it changes, concretely
 
@@ -71,10 +71,10 @@ backstage-looker-core-admin/
 <!-- harness:begin progress -->
 | Lot | Scope | State | Issue / PR |
 |---|---|---|---|
-| LOT-001 | M1 Contracts and pure engines | ⚪ to do | — |
-| LOT-002 | M2 Backend core and simulators | ⚪ to do | — |
-| LOT-003 | M3 Lifecycle jobs and Scaffolder | ⚪ to do | — |
-| LOT-004 | M4 Frontend, catalog and release kit | ⚪ to do | — |
+| LOT-001 | M1 Contracts and pure engines | ⚪ to do | #1 (#5–#13) |
+| LOT-002 | M2 Backend core and simulators | ⚪ to do | #2 (#14–#19) |
+| LOT-003 | M3 Lifecycle jobs and Scaffolder | ⚪ to do | #3 (#20–#23) |
+| LOT-004 | M4 Frontend, catalog and release kit | ⚪ to do | #4 (#24–#28) |
 <!-- harness:end progress -->
 
 States: ⚪ to do · 🔵 in progress · 🟠 in review · 🔴 blocked · 🟢 shipped.
@@ -85,8 +85,9 @@ States: ⚪ to do · 🔵 in progress · 🟠 in review · 🔴 blocked · 🟢 
 release committed in `.yarn/releases`, so Corepack is not required):
 
 ```bash
-git clone https://github.com/francoisgn/backstage-sub-manager-looker-core.git
-cd backstage-sub-manager-looker-core
+git clone git@github.com:gcp-backstage-plugins/backstage-looker-core-admin.git
+# or, over HTTPS: git clone https://github.com/gcp-backstage-plugins/backstage-looker-core-admin.git
+cd backstage-looker-core-admin
 yarn install --immutable && yarn tsc && yarn lint && yarn test && yarn build
 bash scripts/local-check.sh        # the repository checks, the same as CI
 ```
@@ -102,17 +103,17 @@ each), licence tiers with unit cost, caps and inactivity policy, managed groups,
 
 ## Part of the suite
 
-This plugin belongs to the Belayline GCP suite for Backstage; the shared conventions are in the suite contract
-(see [AGENTS.md](AGENTS.md)). The sibling repositories, all under `francoisgn`:
+This plugin belongs to the GCP plugin suite for Backstage; the shared conventions are in the suite contract
+(see [AGENTS.md](AGENTS.md)). The sibling repositories, all under the `gcp-backstage-plugins` organization:
 
 | Repository | What it is |
 |---|---|
-| [backstage-gcp-core-specs](https://github.com/francoisgn/backstage-gcp-core-specs) | gcp-core: shared foundation (auth, clients, directory, notifications, shadow writes, UI kit) |
-| [backstage-sub-manager-gca](https://github.com/francoisgn/backstage-sub-manager-gca) | Gemini Code Assist licence manager |
-| [backstage-sub-manager-looker-core](https://github.com/francoisgn/backstage-sub-manager-looker-core) | Looker Core admin (this repository) |
-| [backstage-gcp-spend-protection](https://github.com/francoisgn/backstage-gcp-spend-protection) | Spend protection |
-| [backstage-gcp-api-whitelisting](https://github.com/francoisgn/backstage-gcp-api-whitelisting) | API allowlist |
-| [backstage-apigeeX-explorer](https://github.com/francoisgn/backstage-apigeeX-explorer) | Apigee X explorer |
+| [backstage-gcp-core](https://github.com/gcp-backstage-plugins/backstage-gcp-core) | gcp-core: shared foundation (auth, clients, directory, notifications, shadow writes, UI kit) |
+| [backstage-gca-license-manager](https://github.com/gcp-backstage-plugins/backstage-gca-license-manager) | Gemini Code Assist licence manager |
+| [backstage-looker-core-admin](https://github.com/gcp-backstage-plugins/backstage-looker-core-admin) | Looker Core admin (this repository) |
+| [backstage-gcp-spend-protection](https://github.com/gcp-backstage-plugins/backstage-gcp-spend-protection) | Spend protection |
+| [backstage-gcp-api-allowlist](https://github.com/gcp-backstage-plugins/backstage-gcp-api-allowlist) | API allowlist |
+| [backstage-apigeeX-explorer](https://github.com/gcp-backstage-plugins/backstage-apigeeX-explorer) | Apigee X explorer |
 
 ## For coding agents
 
