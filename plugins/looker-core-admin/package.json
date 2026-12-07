@@ -19,7 +19,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/francoisgn/backstage-sub-manager-looker-core",
+    "url": "https://github.com/gcp-backstage-plugins/backstage-looker-core-admin",
     "directory": "plugins/looker-core-admin"
   },
   "publishConfig": {

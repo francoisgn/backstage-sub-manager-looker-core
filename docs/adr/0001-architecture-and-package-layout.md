@@ -5,8 +5,8 @@
 ## Context
 
 The product governs Looker (Google Cloud core) access and licences from Backstage (spec §1–§2). It is open source
-(Apache-2.0), generic, and must be installable by a coding agent in any company. It is one plugin of the Belayline GCP
-suite, whose contract ([SUITE.md](https://github.com/francoisgn/backstage-gcp-core-specs/blob/HEAD/docs/suite/SUITE.md))
+(Apache-2.0), generic, and must be installable by a coding agent in any company. It is one plugin of the GCP plugin suite
+for Backstage, whose contract ([SUITE.md](https://github.com/gcp-backstage-plugins/backstage-gcp-core/blob/claude/idp-backstage-migration-vguvf7/docs/suite/SUITE.md))
 fixes the npm scope, the package suffixes, the platform targets and the shared foundation `gcp-core`.
 
 Facts that constrain the layout (read 2026-12-06):
