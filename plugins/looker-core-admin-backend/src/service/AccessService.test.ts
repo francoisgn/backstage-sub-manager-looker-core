@@ -569,6 +569,28 @@ describe.each(databases.eachSupportedId())(
       );
     });
 
+    it('logs a refused write as failed only when it moved the request to failed', async () => {
+      const h = await setup();
+      jest.spyOn(h.groups, 'addMember').mockImplementationOnce(async () => {
+        // The request leaves `approved` (e.g. cancelled by an admin) while the write is in flight.
+        await knex(LOOKER_TABLES.requests)
+          .where({ status: 'approved' })
+          .update({ status: 'rejected' });
+        throw new GcpCoreError('INVALID_REQUEST', 'not a valid e-mail address');
+      });
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      expect(r.status).toBe('rejected');
+      expect(h.logger.warn).not.toHaveBeenCalledWith(
+        expect.stringMatching(/request failed/),
+      );
+      expect((await h.requestAudit()).map(a => a[0])).not.toContain(
+        'looker.request.fail',
+      );
+    });
+
     it('provisions, without a retry, a write done whose audit row was lost (AuditAfterWriteError)', async () => {
       const h = await setup();
       const add = jest.spyOn(h.writer, 'add').mockImplementationOnce(() => {

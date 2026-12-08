@@ -724,18 +724,19 @@ export class AccessService {
   /**
    * Closes an approved request whose Cloud Identity write was refused for good (`TARGET_REFUSED`), audits it once,
    * logs it, and gives any seat freed to the head of the queue (spec §3.4). A grant or replacement frees the seat it
-   * reserved; a revoke frees none: the account is still in the group and keeps its seat until removed by hand.
+   * reserved; a revoke frees none: the account is still in the group and keeps its seat until removed by hand. A
+   * request that already left `approved` meanwhile is left as it is, with nothing logged or audited.
    */
   private async failBySystem(
     request: StoredRequest,
     actor: string,
   ): Promise<StoredRequest> {
-    const { done, promoted } = await this.locked(
+    const { done, promoted, changed } = await this.locked(
       request.groupId,
       async ({ tx, tier }) => {
         const r = await tx.getRequest(request.id);
         if (r?.status !== 'approved')
-          return { done: r ?? request, promoted: [] };
+          return { done: r ?? request, promoted: [], changed: false };
         const failed = await tx.transitionRequest(r.id, ['approved'], {
           status: 'failed',
           decisionReason: 'TARGET_REFUSED',
@@ -751,18 +752,21 @@ export class AccessService {
         return {
           done: failed,
           promoted: await this.promoteInTx(tx, tier, actor),
+          changed: true,
         };
       },
     );
-    this.o.logger.warn(
-      `Request ${request.id}: Cloud Identity refused the ${
-        request.requestType
-      } for good (INVALID_REQUEST); request failed, ${
-        request.requestType === 'revoke'
-          ? 'the account stays in the group: remove it by hand'
-          : 'seat released'
-      }`,
-    );
+    if (changed) {
+      this.o.logger.warn(
+        `Request ${request.id}: Cloud Identity refused the ${
+          request.requestType
+        } for good (INVALID_REQUEST); request failed, ${
+          request.requestType === 'revoke'
+            ? 'the account stays in the group: remove it by hand'
+            : 'seat released'
+        }`,
+      );
+    }
     await this.completeAll(promoted, 'system:queue');
     return done;
   }
