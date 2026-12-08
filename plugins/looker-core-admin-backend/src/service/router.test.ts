@@ -427,6 +427,8 @@ describe.each(databases.eachSupportedId())('REST v1 on %p', databaseId => {
       await ids('approver', '?scope=managed&status=pending_approval'),
     ).toHaveLength(2);
     expect(await ids('user-009', '?scope=all')).toHaveLength(3);
+    // Every status is a filter, `failed` included (a 400 would leave no items).
+    expect(await ids('user-009', '?scope=all&status=failed')).toEqual([]);
     const bad = await request(h.app)
       .get('/api/looker-core-admin/v1/requests?scope=everything')
       .set(as('user-001'));

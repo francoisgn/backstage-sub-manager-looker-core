@@ -278,6 +278,7 @@ describe('every request schema is strict', () => {
     ],
     ['groups query', listGroupsQuerySchema, { env: 'env-a' }],
     ['requests query', listRequestsQuerySchema, { scope: 'mine' }],
+    ['failed requests query', listRequestsQuerySchema, { status: 'failed' }],
     ['audit query', auditQuerySchema, { actor: 'user-001@example.com' }],
     ['export query', exportQuerySchema, { delimiter: ';' }],
   ] as const)(

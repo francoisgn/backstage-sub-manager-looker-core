@@ -7,7 +7,11 @@
  * server that added fields (persistence rule, CONVENTIONS.md).
  */
 import { z } from 'zod';
-import { isSuiteEmail, normalizeEmail } from '../model/types';
+import {
+  isSuiteEmail,
+  normalizeEmail,
+  type RequestStatus,
+} from '../model/types';
 import { LOOKER_CORE_ADMIN_DEFAULTS } from '../config/readConfig';
 
 /** An e-mail read from an answer or a filter: tolerant, so rows stored before a stricter format still parse. */
@@ -105,19 +109,29 @@ export const listGroupsQuerySchema = z.strictObject({
 /** @public */
 export type ListGroupsQuery = z.infer<typeof listGroupsQuerySchema>;
 
+/** Every request status (`RequestStatus`), the one list the filter and the response schema share. */
+const knownRequestStatuses = [
+  'pending_approval',
+  'queued',
+  'approved',
+  'rejected',
+  'provisioned',
+  'revoked',
+  'failed',
+] as const satisfies readonly RequestStatus[];
+// A status added to `RequestStatus` but not here fails to compile.
+const allRequestStatusesListed: Exclude<
+  RequestStatus,
+  (typeof knownRequestStatuses)[number]
+> extends never
+  ? true
+  : never = true;
+void allRequestStatusesListed;
+
 /** Query of `GET /v1/requests`: the caller's own, those of groups they manage, or all (admins). @public */
 export const listRequestsQuerySchema = z.strictObject({
   scope: z.enum(['mine', 'managed', 'all']).optional(),
-  status: z
-    .enum([
-      'pending_approval',
-      'queued',
-      'approved',
-      'rejected',
-      'provisioned',
-      'revoked',
-    ])
-    .optional(),
+  status: z.enum(knownRequestStatuses).optional(),
 });
 /** @public */
 export type ListRequestsQuery = z.infer<typeof listRequestsQuerySchema>;
@@ -148,16 +162,6 @@ export const exportQuerySchema = z.strictObject({
 });
 /** @public */
 export type ExportQuery = z.infer<typeof exportQuerySchema>;
-
-const knownRequestStatuses = [
-  'pending_approval',
-  'queued',
-  'approved',
-  'rejected',
-  'provisioned',
-  'revoked',
-  'failed',
-] as const;
 
 /** An access request as returned by the API (tolerant). @public */
 export const accessRequestSchema = z.looseObject({
