@@ -118,8 +118,9 @@ const ID = /^[a-z0-9][a-z0-9_-]*$/;
 // RFC 2606 §3 placeholder domains, refused in production (SUITE.md §5, Links).
 const PLACEHOLDER_DOMAINS = ['example.com', 'example.org', 'example.net'];
 
-// The suite's one e-mail format (gcp-core `isValidEmail`, SUITE.md §5 "Identity"): an address gcp-core's Cloud
-// Identity client would refuse stops the start instead of failing every write later. An IAM prefix (`user:`), which
+// An e-mail gcp-core's Cloud Identity client accepts (`isSuiteEmail`: the suite's format, gcp-core `isValidEmail`,
+// SUITE.md §5 "Identity", without a quote): an address that client would refuse stops the start instead of failing
+// every write later. An IAM prefix (`user:`), which
 // `isValidEmail` strips before it checks, is refused: the value is used as given.
 const email = z
   .string()

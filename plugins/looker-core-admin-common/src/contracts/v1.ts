@@ -17,9 +17,9 @@ const email = z
   .pipe(z.email({ message: 'Invalid e-mail address' }));
 
 /**
- * An e-mail a request body asks the plugin to write to Cloud Identity: the suite's one format (gcp-core
- * `isValidEmail`, SUITE.md §5 "Identity"), which gcp-core's Cloud Identity client also enforces. Refused here with
- * a 400, so an address that write would refuse never takes a seat. An IAM prefix (`user:`), which `isValidEmail`
+ * An e-mail a request body asks the plugin to write to Cloud Identity: one gcp-core's Cloud Identity client accepts
+ * (`isSuiteEmail`: the suite's format, gcp-core `isValidEmail`, SUITE.md §5 "Identity", without a quote). Refused
+ * here with a 400, so an address that write would refuse never takes a seat. An IAM prefix (`user:`), which `isValidEmail`
  * strips before it checks, is refused: the value is stored as given.
  */
 const requestEmail = z

@@ -109,12 +109,14 @@ export function normalizeEmail(email: string): string {
 }
 
 /**
- * Whether a normalised e-mail has the suite's one format (gcp-core `isValidEmail`, SUITE.md §5 "Identity"), the
- * format gcp-core's Cloud Identity client enforces before a write. An IAM prefix (`user:`), which `isValidEmail`
+ * Whether a normalised e-mail is one gcp-core's Cloud Identity client accepts: the suite's one format (gcp-core
+ * `isValidEmail`, SUITE.md §5 "Identity") without a quote or backslash, the check the client runs before every
+ * call (`celEmail`, backstage-gcp-core `plugins/gcp-core-node/src/clients/google/util.ts:26-29` at 11f268d: it
+ * refuses `'`, `"` and `\`, so the address can sit in a CEL string). An IAM prefix (`user:`), which `isValidEmail`
  * strips before it checks, does not pass: the value is used as given.
  *
  * @public
  */
 export function isSuiteEmail(email: string): boolean {
-  return !email.includes(':') && isValidEmail(email);
+  return !email.includes(':') && isValidEmail(email) && !/['"\\]/.test(email);
 }

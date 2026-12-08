@@ -104,7 +104,8 @@ export interface Config {
     governance?: {
       /**
        * Business approvers used when a request needs approval. Every e-mail of this section (approvers, `groupEmail`,
-       * `managerEmail`) has the suite's format (gcp-core `isValidEmail`); any other value stops the start.
+       * `managerEmail`) has the suite's format (gcp-core `isValidEmail`) without a quote, the addresses gcp-core's
+       * Cloud Identity client accepts; any other value stops the start.
        */
       defaultApprovers?: string[];
       /** Domains whose requests are pre-approved for tiers that allow it. */

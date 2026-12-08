@@ -340,6 +340,13 @@ describe('readLookerCoreAdminConfig', () => {
       'lookerCoreAdmin.governance.managedGroups[0].groupEmail',
     ],
     [
+      'group e-mail with a quote, which gcp-core Cloud Identity refuses',
+      (c: any) => {
+        c.governance.managedGroups[0].groupEmail = "o'looker@example.com";
+      },
+      'lookerCoreAdmin.governance.managedGroups[0].groupEmail',
+    ],
+    [
       'manager e-mail outside the suite format',
       (c: any) => {
         c.governance.managedGroups[0].managerEmail = '+manager@example.com';

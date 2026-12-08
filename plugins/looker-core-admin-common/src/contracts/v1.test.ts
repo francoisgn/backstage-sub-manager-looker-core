@@ -90,16 +90,20 @@ describe('createRequestBodySchema', () => {
   });
 });
 
-/** Addresses outside the suite's e-mail format (gcp-core `isValidEmail`), which Cloud Identity writes refuse. */
+/**
+ * Addresses gcp-core's Cloud Identity client refuses before any call (`celEmail`: `isValidEmail` and no quote), so a
+ * request for them could never be carried out.
+ */
 const OUTSIDE_SUITE_FORMAT = [
   'jo-@example.com',
   '+tag@example.com',
   `${'a'.repeat(65)}@example.com`,
   'o!reilly@example.com',
   'user:jo@example.com',
+  "o'reilly@example.com",
 ];
 
-describe('request e-mails follow the suite format (gcp-core isValidEmail)', () => {
+describe('request e-mails follow the format gcp-core Cloud Identity accepts (isValidEmail, no quote)', () => {
   it.each(OUTSIDE_SUITE_FORMAT)('refuses the target %s at creation', target => {
     expect(
       refusedPaths(createRequestBodySchema, {
@@ -133,10 +137,10 @@ describe('request e-mails follow the suite format (gcp-core isValidEmail)', () =
     },
   );
 
-  it('accepts a 64-character local part and an apostrophe, as gcp-core does', () => {
+  it('accepts a 64-character local part, a dot, a plus and an underscore, as gcp-core does', () => {
     for (const target of [
       `${'a'.repeat(64)}@example.com`,
-      "o'reilly@example.com",
+      'jo.doe+tag_1@example.com',
     ]) {
       expect(
         refusedPaths(createRequestBodySchema, {
