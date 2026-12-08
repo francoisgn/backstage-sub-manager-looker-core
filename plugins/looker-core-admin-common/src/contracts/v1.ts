@@ -7,13 +7,25 @@
  * server that added fields (persistence rule, CONVENTIONS.md).
  */
 import { z } from 'zod';
-import { normalizeEmail } from '../model/types';
+import { isSuiteEmail, normalizeEmail } from '../model/types';
 import { LOOKER_CORE_ADMIN_DEFAULTS } from '../config/readConfig';
 
+/** An e-mail read from an answer or a filter: tolerant, so rows stored before a stricter format still parse. */
 const email = z
   .string()
   .transform(normalizeEmail)
   .pipe(z.email({ message: 'Invalid e-mail address' }));
+
+/**
+ * An e-mail a request body asks the plugin to write to Cloud Identity: the suite's one format (gcp-core
+ * `isValidEmail`, SUITE.md §5 "Identity"), which gcp-core's Cloud Identity client also enforces. Refused here with
+ * a 400, so an address that write would refuse never takes a seat. An IAM prefix (`user:`), which `isValidEmail`
+ * strips before it checks, is refused: the value is stored as given.
+ */
+const requestEmail = z
+  .string()
+  .transform(normalizeEmail)
+  .refine(isSuiteEmail, { message: 'Invalid e-mail address' });
 
 const nonBlank = (max: number) =>
   z.string().trim().min(1, { message: 'Required' }).max(max);
@@ -32,7 +44,7 @@ export function createRequestBodySchemaWith(minJustificationLength: number) {
   return z.strictObject({
     requestType: requestTypeSchema,
     groupId: nonBlank(320),
-    targetEmail: email.optional(),
+    targetEmail: requestEmail.optional(),
     justification: z
       .string()
       .trim()
@@ -72,8 +84,8 @@ export type RejectRequestBody = z.infer<typeof rejectRequestBodySchema>;
 export const replacementBodySchema = z
   .strictObject({
     groupId: nonBlank(320),
-    outgoingUserEmail: email,
-    incomingUserEmail: email,
+    outgoingUserEmail: requestEmail,
+    incomingUserEmail: requestEmail,
     reason: nonBlank(2000),
     ticketRef: nonBlank(200).optional(),
   })
@@ -144,6 +156,7 @@ const knownRequestStatuses = [
   'rejected',
   'provisioned',
   'revoked',
+  'failed',
 ] as const;
 
 /** An access request as returned by the API (tolerant). @public */

@@ -332,6 +332,28 @@ describe('readLookerCoreAdminConfig', () => {
       'lookerCoreAdmin.governance.managedGroups[0].groupEmail',
     ],
     [
+      'group e-mail outside the suite format (gcp-core isValidEmail)',
+      (c: any) => {
+        c.governance.managedGroups[0].groupEmail =
+          'looker-viewers-@example.com';
+      },
+      'lookerCoreAdmin.governance.managedGroups[0].groupEmail',
+    ],
+    [
+      'manager e-mail outside the suite format',
+      (c: any) => {
+        c.governance.managedGroups[0].managerEmail = '+manager@example.com';
+      },
+      'lookerCoreAdmin.governance.managedGroups[0].managerEmail',
+    ],
+    [
+      'default approver outside the suite format',
+      (c: any) => {
+        c.governance.defaultApprovers = [`${'a'.repeat(65)}@example.com`];
+      },
+      'lookerCoreAdmin.governance.defaultApprovers[0]',
+    ],
+    [
       'duplicate managed group',
       (c: any) =>
         c.governance.managedGroups.push({ ...c.governance.managedGroups[0] }),

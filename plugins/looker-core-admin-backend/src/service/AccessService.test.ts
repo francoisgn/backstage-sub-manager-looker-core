@@ -1,4 +1,5 @@
 import { mockServices, TestDatabases } from '@backstage/backend-test-utils';
+import { GcpCoreError } from '@gcp-backstage/backstage-plugin-gcp-core-common';
 import { createSimulatedCloudIdentityGroupsClient } from '@gcp-backstage/backstage-plugin-gcp-core-node';
 import {
   readLookerCoreAdminConfig,
@@ -120,14 +121,20 @@ describe.each(databases.eachSupportedId())(
         'looker-alpha-developers@example.com': [],
       });
       const audit = createLookerAuditLog(knex);
+      let shadowOverride: boolean | undefined;
       const writer = createMembershipWriter({
         groupsClient: groups,
         audit,
         logger: mockServices.logger.mock(),
         shadowModeFor: env =>
+          shadowOverride ??
           cfg.environments.find(e => e.id === env)!.shadowMode,
         getGroup: id => store.getGroup(id),
       });
+      const setShadowMode = (on: boolean) => {
+        shadowOverride = on;
+      };
+      const logger = mockServices.logger.mock();
       let clock = Date.parse('2026-01-10T00:00:00.000Z');
       const activity = { ...opts.activity };
       const service = new AccessService({
@@ -139,7 +146,7 @@ describe.each(databases.eachSupportedId())(
           if (a === 'throw') throw new Error('directory down');
           return a;
         },
-        logger: mockServices.logger.mock(),
+        logger,
         now: () => new Date((clock += 1000)),
       });
       const requestAudit = async () =>
@@ -150,7 +157,17 @@ describe.each(databases.eachSupportedId())(
         ).map(r => [r.action, r.target, r.details_json.status]);
       const members = (email: string) =>
         [...(groups.state.get(email) ?? [])].sort();
-      return { service, store, groups, activity, requestAudit, members };
+      return {
+        service,
+        store,
+        groups,
+        writer,
+        logger,
+        setShadowMode,
+        activity,
+        requestAudit,
+        members,
+      };
     }
 
     const grant = (target: string, groupId = VIEW) => ({
@@ -465,6 +482,83 @@ describe.each(databases.eachSupportedId())(
       expect(add).toHaveBeenCalledTimes(2);
     });
 
+    it('fails a grant that Cloud Identity refuses for good (INVALID_REQUEST): seat freed, audited, never retried', async () => {
+      // An address gcp-core's Cloud Identity client refuses (e.g. stored before the stricter format): the request
+      // must not stay approved for ever holding the seat.
+      const h = await setup();
+      const add = jest
+        .spyOn(h.groups, 'addMember')
+        .mockRejectedValueOnce(
+          new GcpCoreError('INVALID_REQUEST', 'not a valid e-mail address'),
+        );
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      expect(r.status).toBe('failed');
+      expect(r.decisionReason).toBe('TARGET_REFUSED');
+      expect(await h.store.getSeat(VIEW, 'user-001@example.com')).toBeFalsy();
+      expect(await h.service.retryApproved()).toEqual([]);
+      expect(add).toHaveBeenCalledTimes(1);
+      // The seat is free again: the next requester takes it at once.
+      const next = await h.service.createRequest(
+        'user-002@example.com',
+        grant('user-002@example.com'),
+      );
+      expect(next.status).toBe('provisioned');
+      expect(await h.requestAudit()).toContainEqual([
+        'looker.request.fail',
+        'user-001@example.com',
+        'failed',
+      ]);
+    });
+
+    it('gives the seat of a refused grant to the head of the queue', async () => {
+      const h = await setup({ shadowMode: true });
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      const q = await h.service.createRequest(
+        'user-002@example.com',
+        grant('user-002@example.com'),
+      );
+      expect([r.status, q.status]).toEqual(['approved', 'queued']);
+      h.setShadowMode(false);
+      jest
+        .spyOn(h.groups, 'addMember')
+        .mockRejectedValueOnce(
+          new GcpCoreError('INVALID_REQUEST', 'not a valid e-mail address'),
+        );
+      await h.service.retryApproved();
+      expect((await h.store.getRequest(r.id))!.status).toBe('failed');
+      expect((await h.store.getRequest(q.id))!.status).toBe('provisioned');
+    });
+
+    it('provisions, without a retry, a write done whose audit row was lost (AuditAfterWriteError)', async () => {
+      const h = await setup();
+      const add = jest.spyOn(h.writer, 'add').mockImplementationOnce(() => {
+        const e = new Error(
+          'looker.membership.add: executed, but the audit row could not be stored',
+        );
+        e.name = 'AuditAfterWriteError';
+        (e as any).executed = true;
+        return Promise.reject(e);
+      });
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      expect(r.status).toBe('provisioned');
+      expect(add).toHaveBeenCalledTimes(1);
+      expect(h.logger.warn).not.toHaveBeenCalledWith(
+        expect.stringContaining('failed'),
+      );
+      expect(h.logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('write done, audit row lost'),
+      );
+    });
+
     it('re-validates on retry: a target gone inactive is rejected and its reserved seat freed', async () => {
       const h = await setup({ shadowMode: true });
       const r = await h.service.createRequest(
@@ -755,6 +849,27 @@ describe.each(databases.eachSupportedId())(
         ).toBeUndefined();
         expect(
           await h.store.getSeat(VIEW, 'user-002@example.com'),
+        ).toBeDefined();
+      });
+
+      it('fails a replacement whose incoming add is refused for good, and keeps the outgoing user seated', async () => {
+        const h = await withMember();
+        const add = jest
+          .spyOn(h.groups, 'addMember')
+          .mockRejectedValueOnce(
+            new GcpCoreError('INVALID_REQUEST', 'not a valid e-mail address'),
+          );
+        const remove = jest.spyOn(h.groups, 'removeMember');
+        const r = await h.service.replace(manager, body, ctx);
+        expect([r.status, r.decisionReason]).toEqual([
+          'failed',
+          'TARGET_REFUSED',
+        ]);
+        expect(remove).not.toHaveBeenCalled();
+        expect(await h.service.retryApproved()).toEqual([]);
+        expect(add).toHaveBeenCalledTimes(1);
+        expect(
+          await h.store.getSeat(VIEW, 'user-001@example.com'),
         ).toBeDefined();
       });
 

@@ -1,6 +1,7 @@
 /**
  * Domain types shared by the engines, the backend and the frontend (spec §3, §5.1). Pure data, no behaviour.
  */
+import { isValidEmail } from '@gcp-backstage/backstage-plugin-gcp-core-common';
 
 /**
  * The three Looker (Google Cloud core) user types (ADR 0002 fact 1,
@@ -76,7 +77,9 @@ export type RequestStatus =
   | 'approved'
   | 'rejected'
   | 'provisioned'
-  | 'revoked';
+  | 'revoked'
+  /** The Cloud Identity write was refused for good (operator decision of 2026-12-07); the seat is released. */
+  | 'failed';
 
 /**
  * Lifecycle of a seat (spec §5.1 `memberships.status`).
@@ -103,4 +106,15 @@ export type DriftFindingType =
 /** Lowercases and trims an e-mail, the identity key of the suite (SUITE.md §5). @public */
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
+}
+
+/**
+ * Whether a normalised e-mail has the suite's one format (gcp-core `isValidEmail`, SUITE.md §5 "Identity"), the
+ * format gcp-core's Cloud Identity client enforces before a write. An IAM prefix (`user:`), which `isValidEmail`
+ * strips before it checks, does not pass: the value is used as given.
+ *
+ * @public
+ */
+export function isSuiteEmail(email: string): boolean {
+  return !email.includes(':') && isValidEmail(email);
 }

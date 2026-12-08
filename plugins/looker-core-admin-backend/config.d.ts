@@ -102,7 +102,10 @@ export interface Config {
 
     /** Approval policy and registry of managed groups. */
     governance?: {
-      /** Business approvers used when a request needs approval. */
+      /**
+       * Business approvers used when a request needs approval. Every e-mail of this section (approvers, `groupEmail`,
+       * `managerEmail`) has the suite's format (gcp-core `isValidEmail`); any other value stops the start.
+       */
       defaultApprovers?: string[];
       /** Domains whose requests are pre-approved for tiers that allow it. */
       preApprovedDomains?: string[];

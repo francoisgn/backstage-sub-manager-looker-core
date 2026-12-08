@@ -293,6 +293,24 @@ describe.each(databases.eachSupportedId())('REST v1 on %p', databaseId => {
     expect(JSON.stringify(res.body)).not.toContain('tok-123');
   });
 
+  it('answers 400 to a target outside the suite e-mail format, and creates nothing', async () => {
+    const h = await setup();
+    const res = await request(h.app)
+      .post('/api/looker-core-admin/v1/requests')
+      .set(as('user-001'))
+      .send(grant(VIEW, { targetEmail: 'jo-@example.com' }));
+    expect(res.status).toBe(400);
+    envelope(res.body);
+    expect(res.body.error.code).toBe('INVALID_REQUEST');
+    expect(res.body.error.details.map((d: any) => d.path)).toEqual([
+      'targetEmail',
+    ]);
+    const me = await request(h.app)
+      .get('/api/looker-core-admin/v1/me')
+      .set(as('user-001'));
+    expect(me.body.requests).toEqual([]);
+  });
+
   it('answers 400 to a malformed JSON body, never 500', async () => {
     const h = await setup();
     const res = await request(h.app)

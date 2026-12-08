@@ -90,6 +90,80 @@ describe('createRequestBodySchema', () => {
   });
 });
 
+/** Addresses outside the suite's e-mail format (gcp-core `isValidEmail`), which Cloud Identity writes refuse. */
+const OUTSIDE_SUITE_FORMAT = [
+  'jo-@example.com',
+  '+tag@example.com',
+  `${'a'.repeat(65)}@example.com`,
+  'o!reilly@example.com',
+  'user:jo@example.com',
+];
+
+describe('request e-mails follow the suite format (gcp-core isValidEmail)', () => {
+  it.each(OUTSIDE_SUITE_FORMAT)('refuses the target %s at creation', target => {
+    expect(
+      refusedPaths(createRequestBodySchema, {
+        requestType: 'grant',
+        groupId: 'g',
+        justification: 'long enough text',
+        targetEmail: target,
+      }),
+    ).toEqual(['targetEmail']);
+  });
+
+  it.each(OUTSIDE_SUITE_FORMAT)(
+    'refuses %s on either side of a replacement',
+    address => {
+      const body = {
+        groupId: 'g',
+        outgoingUserEmail: 'user-001@example.com',
+        incomingUserEmail: address,
+        reason: 'Team change in March',
+      };
+      expect(refusedPaths(replacementBodySchema, body)).toEqual([
+        'incomingUserEmail',
+      ]);
+      expect(
+        refusedPaths(replacementBodySchema, {
+          ...body,
+          incomingUserEmail: 'user-002@example.com',
+          outgoingUserEmail: address,
+        }),
+      ).toEqual(['outgoingUserEmail']);
+    },
+  );
+
+  it('accepts a 64-character local part and an apostrophe, as gcp-core does', () => {
+    for (const target of [
+      `${'a'.repeat(64)}@example.com`,
+      "o'reilly@example.com",
+    ]) {
+      expect(
+        refusedPaths(createRequestBodySchema, {
+          requestType: 'grant',
+          groupId: 'g',
+          justification: 'long enough text',
+          targetEmail: target,
+        }),
+      ).toBeUndefined();
+    }
+  });
+
+  it('still reads a stored request whose address predates the stricter format (tolerant response)', () => {
+    expect(
+      accessRequestSchema.safeParse({
+        id: 'r1',
+        requestType: 'grant',
+        requesterEmail: 'jo-@example.com',
+        targetEmail: 'jo-@example.com',
+        groupId: 'g',
+        status: 'failed',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      }).success,
+    ).toBe(true);
+  });
+});
+
 describe('decision bodies', () => {
   it('requires a reason to reject', () => {
     expect(rejectRequestBodySchema.safeParse({}).success).toBe(false);

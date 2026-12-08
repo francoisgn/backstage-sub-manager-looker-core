@@ -1,4 +1,6 @@
 import type { LoggerService } from '@backstage/backend-plugin-api';
+import { isGcpCoreError } from '@gcp-backstage/backstage-plugin-gcp-core-common';
+import { isAuditAfterWriteError } from '@gcp-backstage/backstage-plugin-gcp-core-node';
 import {
   approversFor,
   computeQueuePositions,
@@ -497,8 +499,9 @@ export class AccessService {
       await this.completeAll(check.promoted ?? [], actor);
       return check.done!;
     }
-    if (!(await this.write('add', request, request.targetEmail, actor)))
-      return request;
+    const added = await this.write('add', request, request.targetEmail, actor);
+    if (added === 'refused') return this.failBySystem(request, actor);
+    if (added === 'retry') return request;
     return this.locked(request.groupId, async ({ tx }) => {
       const r = await tx.getRequest(request.id);
       if (r?.status !== 'approved') return r ?? request;
@@ -517,7 +520,10 @@ export class AccessService {
       return { write: r };
     });
     if (!check.write) return check.done!;
-    if (!(await this.write('remove', request, request.targetEmail, actor)))
+    if (
+      (await this.write('remove', request, request.targetEmail, actor)) !==
+      'executed'
+    )
       return request;
     const { done, promoted } = await this.locked(
       request.groupId,
@@ -577,7 +583,9 @@ export class AccessService {
     });
     if (check.done) return check.done;
     if (check.write) {
-      if (!(await this.write('add', request, incoming, actor))) return request;
+      const added = await this.write('add', request, incoming, actor);
+      if (added === 'refused') return this.failBySystem(request, actor);
+      if (added === 'retry') return request;
     }
     const { done, removal, undo } = await this.locked(
       request.groupId,
@@ -710,13 +718,56 @@ export class AccessService {
     return rejected;
   }
 
-  /** One Cloud Identity write; `false` when skipped (shadow mode) or failed (the writer audited the failure). */
+  /**
+   * Closes an approved request whose Cloud Identity write was refused for good (`TARGET_REFUSED`), audits it, and
+   * gives the seat it reserved to the head of the queue (spec §3.4).
+   */
+  private async failBySystem(
+    request: StoredRequest,
+    actor: string,
+  ): Promise<StoredRequest> {
+    const { done, promoted } = await this.locked(
+      request.groupId,
+      async ({ tx, tier }) => {
+        const r = await tx.getRequest(request.id);
+        if (r?.status !== 'approved')
+          return { done: r ?? request, promoted: [] };
+        const failed = await tx.transitionRequest(r.id, ['approved'], {
+          status: 'failed',
+          decisionReason: 'TARGET_REFUSED',
+          decidedAt: this.iso(),
+        });
+        await this.auditRequest(
+          tx,
+          'fail',
+          'system:write',
+          failed,
+          'TARGET_REFUSED',
+        );
+        return {
+          done: failed,
+          promoted: await this.promoteInTx(tx, tier, actor),
+        };
+      },
+    );
+    this.o.logger.warn(
+      `Request ${request.id}: Cloud Identity refused the ${request.requestType} for good (INVALID_REQUEST); request failed, seat released`,
+    );
+    await this.completeAll(promoted, 'system:queue');
+    return done;
+  }
+
+  /**
+   * One Cloud Identity write: `executed`; `retry` when skipped (shadow mode) or failed for now (the writer audited
+   * the failure, the request stays approved); `refused` when gcp-core refused the request itself
+   * (`INVALID_REQUEST`: checked before any call, so a retry can never succeed).
+   */
   private async write(
     kind: 'add' | 'remove',
     request: StoredRequest,
     email: string,
     actor: string,
-  ): Promise<boolean> {
+  ): Promise<'executed' | 'retry' | 'refused'> {
     try {
       const op = {
         groupId: request.groupId,
@@ -729,14 +780,22 @@ export class AccessService {
       const r = await (kind === 'add'
         ? this.o.writer.add(op)
         : this.o.writer.remove(op));
-      return r.executed;
+      return r.executed ? 'executed' : 'retry';
     } catch (e) {
+      if (isAuditAfterWriteError(e)) {
+        // gcp-core: the write happened, only its audit row was not stored. Never retried (it would write twice).
+        this.o.logger.error(
+          `Request ${request.id}: Cloud Identity ${kind} write done, audit row lost; the request goes on`,
+        );
+        return 'executed';
+      }
+      if (isGcpCoreError(e) && e.code === 'INVALID_REQUEST') return 'refused';
       this.o.logger.warn(
         `Request ${request.id}: Cloud Identity ${kind} failed (${errorName(
           e,
         )}); it stays approved for a retry`,
       );
-      return false;
+      return 'retry';
     }
   }
 

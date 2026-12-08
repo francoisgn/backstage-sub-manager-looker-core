@@ -4,7 +4,7 @@ import {
 } from '@gcp-backstage/backstage-plugin-gcp-core-common';
 import { z } from 'zod';
 import { LOOKER_CORE_ADMIN_CONFIG_ROOT as ROOT } from '../constants';
-import { LICENCE_TIERS, normalizeEmail } from '../model/types';
+import { isSuiteEmail, LICENCE_TIERS, normalizeEmail } from '../model/types';
 import type {
   InactivityPolicy,
   LicenceTier,
@@ -118,11 +118,14 @@ const ID = /^[a-z0-9][a-z0-9_-]*$/;
 // RFC 2606 §3 placeholder domains, refused in production (SUITE.md §5, Links).
 const PLACEHOLDER_DOMAINS = ['example.com', 'example.org', 'example.net'];
 
+// The suite's one e-mail format (gcp-core `isValidEmail`, SUITE.md §5 "Identity"): an address gcp-core's Cloud
+// Identity client would refuse stops the start instead of failing every write later. An IAM prefix (`user:`), which
+// `isValidEmail` strips before it checks, is refused: the value is used as given.
 const email = z
   .string()
   .trim()
   .toLowerCase()
-  .pipe(z.email({ error: 'must be an e-mail address' }));
+  .refine(isSuiteEmail, { error: 'must be an e-mail address' });
 /**
  * Backstage substitutes `${ENV_VAR}` as a string, so a key set from the environment arrives as "true" or "12". The
  * suite's strict helpers (gcp-core `configBoolean`, `configNumber`) accept a real value, "true"/"false" or a plain

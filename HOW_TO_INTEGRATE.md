@@ -63,6 +63,12 @@ Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become 
 - **Stop and ask** for the e-mail domains whose accounts may receive a seat (`governance.allowedUserEmailDomains`,
   e.g. your company domains); leave it empty only if the directory alone should decide. A request for someone else
   goes to the approvers, even on a pre-approved group, unless the group manager or an admin files it.
+- Every e-mail of the section (approvers, group and manager addresses) must have the suite's e-mail format (gcp-core
+  `isValidEmail`: no quoted local part, no `!#$&*/=?^{|}~`, at most 64 characters before the `@`, starting and ending
+  with a letter, digit or `_`); any other value stops the backend at start. The API refuses a request target in
+  another format with `400 INVALID_REQUEST`. A Cloud Identity write that gcp-core still refuses for good
+  (`INVALID_REQUEST`) ends the request as `failed` (reason `TARGET_REFUSED`, audited as `looker.request.fail`) and
+  releases its seat to the queue instead of retrying it for ever.
 - Tiers: the example ships the three official user types; Conversational Analytics is not one, so a
   `conversational_analytics` tier, if you want it, is your own tier with `licenceTier` set to the licence it counts
   against.
