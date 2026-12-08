@@ -535,6 +535,40 @@ describe.each(databases.eachSupportedId())(
       expect((await h.store.getRequest(q.id))!.status).toBe('provisioned');
     });
 
+    it('fails a removal Cloud Identity refuses for good (INVALID_REQUEST): logged, audited once, never retried', async () => {
+      // A seat stored before the stricter format: its revoke must not stay approved and be retried for ever.
+      const h = await setup();
+      await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      const remove = jest
+        .spyOn(h.groups, 'removeMember')
+        .mockRejectedValue(
+          new GcpCoreError('INVALID_REQUEST', 'not a valid e-mail address'),
+        );
+      const r = await h.service.createRequest('user-001@example.com', revoke());
+      expect([r.status, r.decisionReason]).toEqual([
+        'failed',
+        'TARGET_REFUSED',
+      ]);
+      expect(await h.service.retryApproved()).toEqual([]);
+      expect(await h.service.retryApproved()).toEqual([]);
+      expect(remove).toHaveBeenCalledTimes(1);
+      // The account is still in the group: its seat stays held until removed by hand.
+      expect(
+        (await h.store.getSeat(VIEW, 'user-001@example.com'))?.status,
+      ).toBe('active');
+      expect(
+        (await h.requestAudit()).filter(a => a[0] === 'looker.request.fail'),
+      ).toEqual([['looker.request.fail', 'user-001@example.com', 'failed']]);
+      expect(h.logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          new RegExp(`Request ${r.id}: .*refused the revoke for good`),
+        ),
+      );
+    });
+
     it('provisions, without a retry, a write done whose audit row was lost (AuditAfterWriteError)', async () => {
       const h = await setup();
       const add = jest.spyOn(h.writer, 'add').mockImplementationOnce(() => {

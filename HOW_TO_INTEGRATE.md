@@ -67,9 +67,11 @@ Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become 
   accepts: the suite's e-mail format (gcp-core `isValidEmail`: no quoted local part, no `!#$&*/=?^{|}~`, at most 64
   characters before the `@`, starting and ending with a letter, digit or `_`) and no apostrophe, quote or backslash
   (the client puts the address in a CEL string); any other value stops the backend at start. The API refuses a
-  request target in another format with `400 INVALID_REQUEST`. A Cloud Identity write that gcp-core still refuses for good
-  (`INVALID_REQUEST`) ends the request as `failed` (reason `TARGET_REFUSED`, audited as `looker.request.fail`) and
-  releases its seat to the queue instead of retrying it for ever.
+  request target in another format with `400 INVALID_REQUEST`. A Cloud Identity write that gcp-core still refuses for
+  good (`INVALID_REQUEST`, e.g. an address stored before the stricter format) ends the request as `failed` (reason
+  `TARGET_REFUSED`, audited once as `looker.request.fail`, logged as a warning) instead of retrying it for ever. A
+  refused add releases the seat it reserved to the queue; a refused removal (revoke) leaves the account in the group
+  and its seat held: remove the member from the group by hand.
 - Tiers: the example ships the three official user types; Conversational Analytics is not one, so a
   `conversational_analytics` tier, if you want it, is your own tier with `licenceTier` set to the licence it counts
   against.

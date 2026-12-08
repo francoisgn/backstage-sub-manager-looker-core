@@ -520,11 +520,14 @@ export class AccessService {
       return { write: r };
     });
     if (!check.write) return check.done!;
-    if (
-      (await this.write('remove', request, request.targetEmail, actor)) !==
-      'executed'
-    )
-      return request;
+    const removed = await this.write(
+      'remove',
+      request,
+      request.targetEmail,
+      actor,
+    );
+    if (removed === 'refused') return this.failBySystem(request, actor);
+    if (removed === 'retry') return request;
     const { done, promoted } = await this.locked(
       request.groupId,
       async ({ tx, tier }) => {
@@ -719,8 +722,9 @@ export class AccessService {
   }
 
   /**
-   * Closes an approved request whose Cloud Identity write was refused for good (`TARGET_REFUSED`), audits it, and
-   * gives the seat it reserved to the head of the queue (spec §3.4).
+   * Closes an approved request whose Cloud Identity write was refused for good (`TARGET_REFUSED`), audits it once,
+   * logs it, and gives any seat freed to the head of the queue (spec §3.4). A grant or replacement frees the seat it
+   * reserved; a revoke frees none: the account is still in the group and keeps its seat until removed by hand.
    */
   private async failBySystem(
     request: StoredRequest,
@@ -751,7 +755,13 @@ export class AccessService {
       },
     );
     this.o.logger.warn(
-      `Request ${request.id}: Cloud Identity refused the ${request.requestType} for good (INVALID_REQUEST); request failed, seat released`,
+      `Request ${request.id}: Cloud Identity refused the ${
+        request.requestType
+      } for good (INVALID_REQUEST); request failed, ${
+        request.requestType === 'revoke'
+          ? 'the account stays in the group: remove it by hand'
+          : 'seat released'
+      }`,
     );
     await this.completeAll(promoted, 'system:queue');
     return done;
