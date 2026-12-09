@@ -36,10 +36,34 @@ role:
 | `see_system_activity` | last sign-in and query activity from the System Activity Explores | same |
 | `access_data` on the `system__activity` model set | run the activity query (`POST /api/4.0/queries/run/json`) | same |
 
-Open questions (issue `status: needs-decision`): whether `GET /groups` and `GET /roles` with permission sets need
-more than `see_users`, and the System Activity field names on Looker (Google Cloud core). Note: with
+Not documented: whether `GET /groups` and `GET /roles` with permission sets need more than `see_users`, and the
+System Activity field names on Looker (Google Cloud core). The API user stays read-only (decisions of 2026-12-06):
+if it cannot read permission sets, set `lookerCoreAdmin.roleTierFallback` (role name -> licence tier); with a live
+API, set the System Activity view and fields of your instance in `providers.lookerApi.activityQuery`. Note: with
 `see_users` and `see_system_activity` the API user itself is classified as a **Standard** user (same page, section
 "Permissions and Looker licenses"): count one Standard licence for it.
+
+## Backstage permissions
+
+Declared by the plugin (`lookerCoreAdminPermissions`) and checked by the REST API `/api/looker-core-admin/v1` through
+the permission framework ([permissions](https://backstage.io/docs/permissions/overview)); grant them in your
+permission policy. Every route but `GET /v1/health` also needs a signed-in user (401 otherwise); a missing permission
+answers 403 with the suite error envelope.
+
+| Permission | Routes | Notes |
+|---|---|---|
+| none (signed-in user) | `GET /v1/me`, `GET /v1/groups` | |
+| `looker.request.create` | `POST /v1/requests` | grant or self-revoke; revoking someone else needs the group manager or `looker.admin.manage` |
+| `looker.request.read` | `GET /v1/requests` | `scope=mine` (default) or `managed` (groups you manage; every group for a default approver) |
+| `looker.request.approve` | `POST /v1/requests/{id}/approve`, `/reject` | the caller must also be an approver of that request (or hold `looker.admin.manage`), never its requester or target |
+| `looker.user.replace` | `POST /v1/replacements` | the caller must also be the group manager or hold `looker.admin.manage` |
+| `looker.reporting.read` | `GET /v1/reporting/summary`, `GET /v1/reporting/export.csv` | |
+| `looker.admin.read` | `GET /v1/drift`, `GET /v1/audit`, `GET /v1/requests?scope=all` | |
+| `looker.admin.manage` | `POST /v1/admin/sync` | also lifts the approver and manager checks above |
+
+**Warning**: with the permission framework disabled (`permission.enabled: false`) or an allow-all policy, every
+signed-in user holds `looker.admin.manage`, which lifts the approver and manager checks: enable the framework and
+grant `looker.admin.manage` and `looker.admin.read` to the plugin administrators only.
 
 ## Group mirroring prerequisites (Google OAuth instances)
 

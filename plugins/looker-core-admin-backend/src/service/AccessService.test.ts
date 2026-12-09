@@ -1,0 +1,1171 @@
+import { mockServices, TestDatabases } from '@backstage/backend-test-utils';
+import { GcpCoreError } from '@gcp-backstage/backstage-plugin-gcp-core-common';
+import { createSimulatedCloudIdentityGroupsClient } from '@gcp-backstage/backstage-plugin-gcp-core-node';
+import {
+  readLookerCoreAdminConfig,
+  type LookerCoreAdminConfig,
+} from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
+import type { Knex } from 'knex';
+import { createLookerAuditLog } from '../database/auditLog';
+import { LookerStore } from '../database/LookerStore';
+import { LOOKER_TABLES, migrateLatest } from '../database/migrations';
+import {
+  AccessError,
+  AccessService,
+  type DirectoryActivity,
+} from './AccessService';
+import { createMembershipWriter } from './membershipWriter';
+
+jest.setTimeout(60_000);
+const databases = TestDatabases.create({ ids: ['POSTGRES_16'] });
+
+const VIEW = 'env-a:looker-alpha-viewers@example.com';
+const VIEW_B = 'env-a:looker-beta-viewers@example.com';
+const DEV = 'env-a:looker-alpha-developers@example.com';
+
+interface Opts {
+  shadowMode?: boolean;
+  activity?: Record<string, DirectoryActivity | 'throw'>;
+  viewerTierCap?: number;
+  devSeatCap?: number;
+  allowedUserEmailDomains?: string[];
+}
+
+function config(o: Opts): LookerCoreAdminConfig {
+  const r = readLookerCoreAdminConfig(
+    {
+      shadowMode: o.shadowMode ?? false,
+      environments: [
+        {
+          id: 'env-a',
+          lookerBaseUrl: 'https://looker-a.example.test',
+          authentication: 'google-oauth',
+        },
+      ],
+      providers: {
+        cloudIdentity: { mode: 'google' },
+        directory: { mode: 'gcp-core' },
+      },
+      tiers: {
+        viewer:
+          o.viewerTierCap === undefined
+            ? {}
+            : { globalSeatCap: o.viewerTierCap },
+        developer: {},
+      },
+      governance: {
+        defaultApprovers: ['approver@example.com'],
+        ...(o.allowedUserEmailDomains
+          ? { allowedUserEmailDomains: o.allowedUserEmailDomains }
+          : {}),
+        managedGroups: [
+          {
+            env: 'env-a',
+            domain: 'domain-alpha',
+            roleTier: 'viewer',
+            groupEmail: 'looker-alpha-viewers@example.com',
+            managerEmail: 'manager@example.com',
+            preApproved: true,
+            seatCap: 1,
+          },
+          {
+            env: 'env-a',
+            domain: 'domain-beta',
+            roleTier: 'viewer',
+            groupEmail: 'looker-beta-viewers@example.com',
+            managerEmail: 'manager@example.com',
+            preApproved: true,
+          },
+          {
+            env: 'env-a',
+            domain: 'domain-alpha',
+            roleTier: 'developer',
+            groupEmail: 'looker-alpha-developers@example.com',
+            managerEmail: 'manager@example.com',
+            ...(o.devSeatCap === undefined ? {} : { seatCap: o.devSeatCap }),
+          },
+        ],
+      },
+    },
+    { production: false },
+  );
+  if (!r.configured || !r.config) throw new Error(JSON.stringify(r));
+  return r.config;
+}
+
+describe.each(databases.eachSupportedId())(
+  'AccessService on %p',
+  databaseId => {
+    let knex: Knex;
+    beforeAll(async () => {
+      knex = await databases.init(databaseId);
+      await migrateLatest(knex);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    async function setup(opts: Opts = {}) {
+      for (const t of [
+        LOOKER_TABLES.memberships,
+        LOOKER_TABLES.requests,
+        LOOKER_TABLES.groups,
+        LOOKER_TABLES.audit,
+      ]) {
+        await knex(t).del();
+      }
+      const cfg = config(opts);
+      const store = new LookerStore(knex);
+      await store.syncManagedGroups(cfg.governance.managedGroups);
+      const groups = createSimulatedCloudIdentityGroupsClient({
+        'looker-alpha-viewers@example.com': [],
+        'looker-beta-viewers@example.com': [],
+        'looker-alpha-developers@example.com': [],
+      });
+      const audit = createLookerAuditLog(knex);
+      let shadowOverride: boolean | undefined;
+      const writer = createMembershipWriter({
+        groupsClient: groups,
+        audit,
+        logger: mockServices.logger.mock(),
+        shadowModeFor: env =>
+          shadowOverride ??
+          cfg.environments.find(e => e.id === env)!.shadowMode,
+        getGroup: id => store.getGroup(id),
+      });
+      const setShadowMode = (on: boolean) => {
+        shadowOverride = on;
+      };
+      const logger = mockServices.logger.mock();
+      let clock = Date.parse('2026-01-10T00:00:00.000Z');
+      const activity = { ...opts.activity };
+      const service = new AccessService({
+        store,
+        writer,
+        config: cfg,
+        activityOf: async email => {
+          const a = activity[email] ?? 'active';
+          if (a === 'throw') throw new Error('directory down');
+          return a;
+        },
+        logger,
+        now: () => new Date((clock += 1000)),
+      });
+      const requestAudit = async () =>
+        (
+          await knex(LOOKER_TABLES.audit)
+            .where('action', 'like', 'looker.request.%')
+            .orderBy('id')
+        ).map(r => [r.action, r.target, r.details_json.status]);
+      const members = (email: string) =>
+        [...(groups.state.get(email) ?? [])].sort();
+      return {
+        service,
+        store,
+        groups,
+        writer,
+        logger,
+        setShadowMode,
+        activity,
+        requestAudit,
+        members,
+      };
+    }
+
+    const grant = (target: string, groupId = VIEW) => ({
+      requestType: 'grant' as const,
+      groupId,
+      targetEmail: target,
+      justification: 'Quarterly dashboards',
+    });
+    const revoke = (groupId = VIEW, targetEmail?: string) => ({
+      requestType: 'revoke' as const,
+      groupId,
+      justification: 'No longer needed',
+      ...(targetEmail ? { targetEmail } : {}),
+    });
+
+    /**
+     * Pauses the next request decision inside its locks, after every read and before its insert: the window in
+     * which a second writer without the same locks would decide on stale seats.
+     */
+    function pauseNextDecision() {
+      let release!: () => void;
+      const gate = new Promise<void>(r => {
+        release = r;
+      });
+      let reached!: () => void;
+      const paused = new Promise<void>(r => {
+        reached = r;
+      });
+      const original = LookerStore.prototype.insertRequest;
+      const spy = jest
+        .spyOn(LookerStore.prototype, 'insertRequest')
+        .mockImplementation(async function pausedInsert(this: LookerStore, r) {
+          spy.mockRestore();
+          reached();
+          await gate;
+          return original.call(this, r);
+        });
+      return { paused, release };
+    }
+
+    /** Resolves once another session waits on an advisory lock (PostgreSQL `pg_locks`). */
+    async function lockWaiter(): Promise<'waiting'> {
+      for (;;) {
+        const [{ n }] = await knex('pg_locks')
+          .where({ locktype: 'advisory', granted: false })
+          .count({ n: '*' });
+        if (Number(n) > 0) return 'waiting';
+        await new Promise(r => setTimeout(r, 20));
+      }
+    }
+
+    it('provisions a pre-approved request with a free seat, and audits it', async () => {
+      const h = await setup();
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      expect(r.status).toBe('provisioned');
+      expect(h.members('looker-alpha-viewers@example.com')).toEqual([
+        'user-001@example.com',
+      ]);
+      expect(await h.store.getSeat(VIEW, 'user-001@example.com')).toEqual(
+        expect.objectContaining({ status: 'active', requestId: r.id }),
+      );
+      expect(await h.requestAudit()).toEqual([
+        ['looker.request.create', 'user-001@example.com', 'approved'],
+        ['looker.request.provision', 'user-001@example.com', 'provisioned'],
+      ]);
+    });
+
+    it('in shadow mode, approves without writing and keeps the seat reserved', async () => {
+      const h = await setup({ shadowMode: true });
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      expect(r.status).toBe('approved');
+      expect(h.members('looker-alpha-viewers@example.com')).toEqual([]);
+      const next = await h.service.createRequest(
+        'user-002@example.com',
+        grant('user-002@example.com'),
+      );
+      expect([next.status, next.queuePosition]).toEqual(['queued', 1]);
+    });
+
+    it('queues when the group is full, promotes the head of the queue in the revoke, and audits the promotion', async () => {
+      const h = await setup();
+      await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      const q2 = await h.service.createRequest(
+        'user-002@example.com',
+        grant('user-002@example.com'),
+      );
+      const q3 = await h.service.createRequest(
+        'user-003@example.com',
+        grant('user-003@example.com'),
+      );
+      expect([
+        q2.status,
+        q2.queuePosition,
+        q3.status,
+        q3.queuePosition,
+      ]).toEqual(['queued', 1, 'queued', 2]);
+      const rv = await h.service.createRequest(
+        'user-001@example.com',
+        revoke(),
+      );
+      expect(rv.status).toBe('revoked');
+      expect((await h.store.getRequest(q2.id))!.status).toBe('provisioned');
+      expect(await h.store.getRequest(q3.id)).toEqual(
+        expect.objectContaining({ status: 'queued', queuePosition: 1 }),
+      );
+      expect(h.members('looker-alpha-viewers@example.com')).toEqual([
+        'user-002@example.com',
+      ]);
+      expect(await h.requestAudit()).toContainEqual([
+        'looker.request.promote',
+        'user-002@example.com',
+        'approved',
+      ]);
+    });
+
+    it('gives a freed seat to the head of the queue before a new request', async () => {
+      const h = await setup();
+      await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      const q2 = await h.service.createRequest(
+        'user-002@example.com',
+        grant('user-002@example.com'),
+      );
+      // A seat freed outside the revoke path (as a reclaim job would), not promoted yet.
+      const seat = await h.store.getSeat(VIEW, 'user-001@example.com');
+      await h.store.updateMembership(seat!.id, { status: 'reclaimed' });
+      const late = await h.service.createRequest(
+        'user-003@example.com',
+        grant('user-003@example.com'),
+      );
+      expect((await h.store.getRequest(q2.id))!.status).toBe('provisioned');
+      expect([late.status, late.queuePosition]).toEqual(['queued', 1]);
+    });
+
+    it('routes a developer request to approval, and only an eligible approver decides it, audited', async () => {
+      const h = await setup();
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com', DEV),
+      );
+      expect(r.status).toBe('pending_approval');
+      for (const actor of ['manager@example.com', 'user-001@example.com']) {
+        await expect(
+          h.service.approve(r.id, actor, {}, { isAdmin: false }),
+        ).rejects.toMatchObject({ code: 'NOT_AN_APPROVER', status: 403 });
+      }
+      await expect(
+        h.service.approve(r.id, 'user-001@example.com', {}, { isAdmin: true }),
+      ).rejects.toMatchObject({ code: 'NOT_AN_APPROVER' });
+      const approved = await h.service.approve(
+        r.id,
+        'Approver@Example.com',
+        { comment: 'ok' },
+        { isAdmin: false },
+      );
+      expect(approved.status).toBe('provisioned');
+      expect(approved.approverEmail).toBe('approver@example.com');
+      await expect(
+        h.service.approve(r.id, 'approver@example.com', {}, { isAdmin: false }),
+      ).rejects.toMatchObject({ code: 'NOT_PENDING', status: 409 });
+      expect(await h.requestAudit()).toEqual([
+        ['looker.request.create', 'user-001@example.com', 'pending_approval'],
+        ['looker.request.approve', 'user-001@example.com', 'approved'],
+        ['looker.request.provision', 'user-001@example.com', 'provisioned'],
+      ]);
+    });
+
+    it('queues an approval when the group is full', async () => {
+      const h = await setup({ devSeatCap: 1 });
+      const a = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com', DEV),
+      );
+      const b = await h.service.createRequest(
+        'user-002@example.com',
+        grant('user-002@example.com', DEV),
+      );
+      const ctx = { isAdmin: false };
+      await h.service.approve(a.id, 'approver@example.com', {}, ctx);
+      const second = await h.service.approve(
+        b.id,
+        'approver@example.com',
+        {},
+        ctx,
+      );
+      expect([second.status, second.queuePosition]).toEqual(['queued', 1]);
+    });
+
+    it('gives a freed seat to the request that entered the queue first, not the oldest one (#38)', async () => {
+      const h = await setup({ devSeatCap: 1 });
+      const ctx = { isAdmin: false };
+      const reqs: Awaited<ReturnType<typeof h.service.createRequest>>[] = [];
+      for (const u of ['user-001', 'user-002', 'user-003']) {
+        reqs.push(
+          await h.service.createRequest(
+            `${u}@example.com`,
+            grant(`${u}@example.com`, DEV),
+          ),
+        );
+      }
+      const [holder, created2nd, created3rd] = reqs;
+      await h.service.approve(holder.id, 'approver@example.com', {}, ctx);
+      // The third request is approved (and queued) before the second one.
+      const q3 = await h.service.approve(
+        created3rd.id,
+        'approver@example.com',
+        {},
+        ctx,
+      );
+      const q2 = await h.service.approve(
+        created2nd.id,
+        'approver@example.com',
+        {},
+        ctx,
+      );
+      expect([q3.queuePosition, q2.queuePosition]).toEqual([1, 2]);
+      expect(q2.queuedAt! > q3.queuedAt!).toBe(true);
+      await h.service.createRequest(
+        'approver@example.com',
+        revoke(DEV, 'user-001@example.com'),
+        { isAdmin: true },
+      );
+      expect((await h.store.getRequest(created3rd.id))!.status).toBe(
+        'provisioned',
+      );
+      expect(await h.store.getRequest(created2nd.id)).toMatchObject({
+        status: 'queued',
+        queuePosition: 1,
+      });
+    });
+
+    it('refuses to approve a request of a group removed from configuration', async () => {
+      const h = await setup();
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com', DEV),
+      );
+      const cfg = config({});
+      await h.store.syncManagedGroups(
+        cfg.governance.managedGroups.filter(g => g.id !== DEV),
+      );
+      await expect(
+        h.service.approve(r.id, 'approver@example.com', {}, { isAdmin: false }),
+      ).rejects.toMatchObject({ code: 'GROUP_INACTIVE' });
+    });
+
+    it('rejects with a mandatory reason', async () => {
+      const h = await setup();
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com', DEV),
+      );
+      await expect(
+        h.service.reject(r.id, 'approver@example.com', '  ', {
+          isAdmin: false,
+        }),
+      ).rejects.toMatchObject({ status: 400 });
+      const rejected = await h.service.reject(
+        r.id,
+        'approver@example.com',
+        'No budget',
+        { isAdmin: false },
+      );
+      expect([rejected.status, rejected.decisionReason]).toEqual([
+        'rejected',
+        'No budget',
+      ]);
+      expect(await h.requestAudit()).toEqual([
+        ['looker.request.create', 'user-001@example.com', 'pending_approval'],
+        ['looker.request.reject', 'user-001@example.com', 'rejected'],
+      ]);
+    });
+
+    it('writes no state change without its audit row', async () => {
+      const h = await setup();
+      jest
+        .spyOn(LookerStore.prototype, 'appendAudit')
+        .mockRejectedValueOnce(new Error('audit down'));
+      await expect(
+        h.service.createRequest(
+          'user-001@example.com',
+          grant('user-001@example.com'),
+        ),
+      ).rejects.toThrow('audit down');
+      expect(await h.store.listRequests({})).toEqual([]);
+      expect(h.members('looker-alpha-viewers@example.com')).toEqual([]);
+    });
+
+    it('keeps a request approved when Cloud Identity fails, and provisions it on retry', async () => {
+      const h = await setup();
+      const add = jest
+        .spyOn(h.groups, 'addMember')
+        .mockRejectedValueOnce(new Error('upstream down'));
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      expect(r.status).toBe('approved');
+      expect(await h.service.retryApproved()).toEqual([r.id]);
+      expect((await h.store.getRequest(r.id))!.status).toBe('provisioned');
+      expect(add).toHaveBeenCalledTimes(2);
+    });
+
+    it('fails a grant that Cloud Identity refuses for good (INVALID_REQUEST): seat freed, audited, never retried', async () => {
+      // An address gcp-core's Cloud Identity client refuses (e.g. stored before the stricter format): the request
+      // must not stay approved for ever holding the seat.
+      const h = await setup();
+      const add = jest
+        .spyOn(h.groups, 'addMember')
+        .mockRejectedValueOnce(
+          new GcpCoreError('INVALID_REQUEST', 'not a valid e-mail address'),
+        );
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      expect(r.status).toBe('failed');
+      expect(r.decisionReason).toBe('TARGET_REFUSED');
+      expect(await h.store.getSeat(VIEW, 'user-001@example.com')).toBeFalsy();
+      expect(await h.service.retryApproved()).toEqual([]);
+      expect(add).toHaveBeenCalledTimes(1);
+      // The seat is free again: the next requester takes it at once.
+      const next = await h.service.createRequest(
+        'user-002@example.com',
+        grant('user-002@example.com'),
+      );
+      expect(next.status).toBe('provisioned');
+      expect(await h.requestAudit()).toContainEqual([
+        'looker.request.fail',
+        'user-001@example.com',
+        'failed',
+      ]);
+    });
+
+    it('gives the seat of a refused grant to the head of the queue', async () => {
+      const h = await setup({ shadowMode: true });
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      const q = await h.service.createRequest(
+        'user-002@example.com',
+        grant('user-002@example.com'),
+      );
+      expect([r.status, q.status]).toEqual(['approved', 'queued']);
+      h.setShadowMode(false);
+      jest
+        .spyOn(h.groups, 'addMember')
+        .mockRejectedValueOnce(
+          new GcpCoreError('INVALID_REQUEST', 'not a valid e-mail address'),
+        );
+      await h.service.retryApproved();
+      expect((await h.store.getRequest(r.id))!.status).toBe('failed');
+      expect((await h.store.getRequest(q.id))!.status).toBe('provisioned');
+    });
+
+    it('fails a removal Cloud Identity refuses for good (INVALID_REQUEST): seat released to the queue, logged, audited once, never retried', async () => {
+      // A seat stored before the stricter format: its revoke must not stay approved and be retried for ever.
+      // Operator decision of 2026-12-09: the seat is released (queue promoted) even though the account may still be
+      // in the group; the warning says to remove it by hand.
+      const h = await setup();
+      await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      const q = await h.service.createRequest(
+        'user-002@example.com',
+        grant('user-002@example.com'),
+      );
+      expect(q.status).toBe('queued');
+      const remove = jest
+        .spyOn(h.groups, 'removeMember')
+        .mockRejectedValue(
+          new GcpCoreError('INVALID_REQUEST', 'not a valid e-mail address'),
+        );
+      const r = await h.service.createRequest('user-001@example.com', revoke());
+      expect([r.status, r.decisionReason]).toEqual([
+        'failed',
+        'TARGET_REFUSED',
+      ]);
+      expect(await h.service.retryApproved()).toEqual([]);
+      expect(await h.service.retryApproved()).toEqual([]);
+      expect(remove).toHaveBeenCalledTimes(1);
+      // The seat is released and the head of the queue takes it, in the same pass.
+      expect(
+        await h.store.getSeat(VIEW, 'user-001@example.com'),
+      ).toBeUndefined();
+      expect((await h.store.getRequest(q.id))!.status).toBe('provisioned');
+      // The account the removal could not reach is still in the group: the seat count no longer matches it.
+      expect(h.members('looker-alpha-viewers@example.com')).toEqual([
+        'user-001@example.com',
+        'user-002@example.com',
+      ]);
+      expect(
+        (await h.requestAudit()).filter(a => a[0] === 'looker.request.fail'),
+      ).toEqual([['looker.request.fail', 'user-001@example.com', 'failed']]);
+      expect(
+        h.logger.warn.mock.calls.filter(c =>
+          String(c[0]).includes('refused the revoke for good'),
+        ),
+      ).toEqual([
+        [
+          `Request ${r.id}: Cloud Identity refused the revoke for good (INVALID_REQUEST); request failed, seat released; the account may still be in the group: remove it by hand`,
+        ],
+      ]);
+    });
+
+    it('logs a refused write as failed only when it moved the request to failed', async () => {
+      const h = await setup();
+      jest.spyOn(h.groups, 'addMember').mockImplementationOnce(async () => {
+        // The request leaves `approved` (e.g. cancelled by an admin) while the write is in flight.
+        await knex(LOOKER_TABLES.requests)
+          .where({ status: 'approved' })
+          .update({ status: 'rejected' });
+        throw new GcpCoreError('INVALID_REQUEST', 'not a valid e-mail address');
+      });
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      expect(r.status).toBe('rejected');
+      expect(h.logger.warn).not.toHaveBeenCalledWith(
+        expect.stringMatching(/request failed/),
+      );
+      expect((await h.requestAudit()).map(a => a[0])).not.toContain(
+        'looker.request.fail',
+      );
+    });
+
+    it('provisions, without a retry, a write done whose audit row was lost (AuditAfterWriteError)', async () => {
+      const h = await setup();
+      const add = jest.spyOn(h.writer, 'add').mockImplementationOnce(() => {
+        const e = new Error(
+          'looker.membership.add: executed, but the audit row could not be stored',
+        );
+        e.name = 'AuditAfterWriteError';
+        (e as any).executed = true;
+        return Promise.reject(e);
+      });
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      expect(r.status).toBe('provisioned');
+      expect(add).toHaveBeenCalledTimes(1);
+      expect(h.logger.warn).not.toHaveBeenCalledWith(
+        expect.stringContaining('failed'),
+      );
+      expect(h.logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('write done, audit row lost'),
+      );
+    });
+
+    it('re-validates on retry: a target gone inactive is rejected and its reserved seat freed', async () => {
+      const h = await setup({ shadowMode: true });
+      const r = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      h.activity['user-001@example.com'] = 'inactive';
+      await h.service.retryApproved();
+      expect(await h.store.getRequest(r.id)).toMatchObject({
+        status: 'rejected',
+        decisionReason: 'TARGET_INACTIVE',
+      });
+    });
+
+    it.each([['active'], ['unknown']] as const)(
+      're-validates on retry: an approved grant of a group removed from configuration is rejected (directory %s)',
+      async activity => {
+        const h = await setup({ shadowMode: true });
+        const r = await h.service.createRequest(
+          'user-001@example.com',
+          grant('user-001@example.com'),
+        );
+        expect(r.status).toBe('approved');
+        await h.store.syncManagedGroups(
+          config({}).governance.managedGroups.filter(g => g.id !== VIEW),
+        );
+        h.activity['user-001@example.com'] = activity;
+        await h.service.retryApproved();
+        expect(await h.store.getRequest(r.id)).toMatchObject({
+          status: 'rejected',
+          decisionReason: 'GROUP_INACTIVE',
+        });
+        expect(await h.requestAudit()).toContainEqual([
+          'looker.request.reject',
+          'user-001@example.com',
+          'rejected',
+        ]);
+      },
+    );
+
+    it('keeps retrying the other requests when one fails', async () => {
+      const h = await setup({ shadowMode: true });
+      const a = await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com', VIEW_B),
+      );
+      const b = await h.service.createRequest(
+        'user-002@example.com',
+        grant('user-002@example.com', VIEW_B),
+      );
+      h.activity['user-001@example.com'] = 'inactive';
+      h.activity['user-002@example.com'] = 'inactive';
+      jest
+        .spyOn(LookerStore.prototype, 'getRequest')
+        .mockRejectedValueOnce(new Error('db blip'));
+      expect(await h.service.retryApproved()).toEqual([b.id]);
+      expect((await h.store.getRequest(a.id))!.status).toBe('approved');
+    });
+
+    it('refuses a duplicate and a member, with the policy reason', async () => {
+      const h = await setup();
+      await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com', DEV),
+      );
+      await expect(
+        h.service.createRequest(
+          'user-001@example.com',
+          grant('user-001@example.com', DEV),
+        ),
+      ).rejects.toMatchObject({ code: 'DUPLICATE_REQUEST', status: 409 });
+      await h.service.createRequest(
+        'user-002@example.com',
+        grant('user-002@example.com'),
+      );
+      await expect(
+        h.service.createRequest(
+          'user-002@example.com',
+          grant('user-002@example.com'),
+        ),
+      ).rejects.toMatchObject({ code: 'ALREADY_MEMBER', status: 409 });
+      await expect(
+        h.service.createRequest(
+          'user-002@example.com',
+          grant('user-002@example.com', 'env-a:nope@example.com'),
+        ),
+      ).rejects.toMatchObject({ code: 'UNKNOWN_GROUP', status: 404 });
+    });
+
+    describe('the account that receives the seat', () => {
+      it('sends a request for someone else to approval, even on a pre-approved group', async () => {
+        const h = await setup();
+        const r = await h.service.createRequest(
+          'user-001@example.com',
+          grant('user-002@example.com'),
+        );
+        expect(r.status).toBe('pending_approval');
+        expect(h.members('looker-alpha-viewers@example.com')).toEqual([]);
+      });
+
+      it('lets the group manager grant a team member directly', async () => {
+        const h = await setup();
+        const r = await h.service.createRequest(
+          'manager@example.com',
+          grant('user-002@example.com'),
+        );
+        expect(r.status).toBe('provisioned');
+      });
+
+      it.each([
+        ['inactive', 'TARGET_INACTIVE', 409],
+        ['unknown', 'UPSTREAM_UNAVAILABLE', 503],
+        ['throw', 'UPSTREAM_UNAVAILABLE', 503],
+      ] as const)(
+        'refuses a target the directory reports %s',
+        async (state, code, status) => {
+          const h = await setup({
+            activity: { 'user-001@example.com': state },
+          });
+          await expect(
+            h.service.createRequest(
+              'user-001@example.com',
+              grant('user-001@example.com'),
+            ),
+          ).rejects.toMatchObject({ code, status });
+          expect(await h.store.listRequests({})).toEqual([]);
+        },
+      );
+
+      it('refuses an account outside the allowed e-mail domains', async () => {
+        const h = await setup({ allowedUserEmailDomains: ['example.com'] });
+        await expect(
+          h.service.createRequest(
+            'manager@example.com',
+            grant('stranger@elsewhere.test'),
+          ),
+        ).rejects.toMatchObject({
+          code: 'USER_DOMAIN_NOT_ALLOWED',
+          status: 403,
+        });
+        expect(h.members('looker-alpha-viewers@example.com')).toEqual([]);
+      });
+    });
+
+    describe('revocation', () => {
+      it('refuses a revocation of someone else by a non-manager', async () => {
+        const h = await setup();
+        await h.service.createRequest(
+          'user-001@example.com',
+          grant('user-001@example.com'),
+        );
+        await expect(
+          h.service.createRequest(
+            'user-009@example.com',
+            revoke(VIEW, 'user-001@example.com'),
+          ),
+        ).rejects.toMatchObject({ code: 'NOT_ALLOWED', status: 403 });
+      });
+
+      it('keeps a failed revocation open, refuses a second one, and finishes it on retry', async () => {
+        const h = await setup();
+        await h.service.createRequest(
+          'user-001@example.com',
+          grant('user-001@example.com'),
+        );
+        jest
+          .spyOn(h.groups, 'removeMember')
+          .mockRejectedValueOnce(new Error('upstream down'));
+        const rv = await h.service.createRequest(
+          'user-001@example.com',
+          revoke(),
+        );
+        expect(rv.status).toBe('approved');
+        await expect(
+          h.service.createRequest('user-001@example.com', revoke()),
+        ).rejects.toMatchObject({ code: 'DUPLICATE_REQUEST' });
+        expect(await h.service.retryApproved()).toEqual([rv.id]);
+        expect((await h.store.getRequest(rv.id))!.status).toBe('revoked');
+        expect(h.members('looker-alpha-viewers@example.com')).toEqual([]);
+      });
+    });
+
+    describe('concurrency (each test pauses one decision inside its locks)', () => {
+      it('never gives the last seat twice: a retry waits for a decision in progress', async () => {
+        const h = await setup();
+        jest
+          .spyOn(h.groups, 'addMember')
+          .mockRejectedValueOnce(new Error('upstream down'));
+        const a = await h.service.createRequest(
+          'user-001@example.com',
+          grant('user-001@example.com'),
+        );
+        expect(a.status).toBe('approved'); // holds the only seat, unwritten
+        const gate = pauseNextDecision();
+        const b = h.service.createRequest(
+          'user-002@example.com',
+          grant('user-002@example.com'),
+        );
+        await gate.paused;
+        const retry = h.service.retryApproved();
+        const first = await Promise.race([
+          retry.then(() => 'done'),
+          lockWaiter(),
+        ]);
+        gate.release();
+        expect(first).toBe('waiting');
+        const [bDone] = await Promise.all([b, retry]);
+        expect(bDone.status).toBe('queued');
+        expect(await h.store.listSeats({ groupId: VIEW })).toHaveLength(1);
+      });
+
+      it('holds the tier cap across groups: a request in another group waits', async () => {
+        const h = await setup({ viewerTierCap: 1 });
+        const gate = pauseNextDecision();
+        const x = h.service.createRequest(
+          'user-001@example.com',
+          grant('user-001@example.com', VIEW),
+        );
+        await gate.paused;
+        const y = h.service.createRequest(
+          'user-002@example.com',
+          grant('user-002@example.com', VIEW_B),
+        );
+        const first = await Promise.race([y.then(() => 'done'), lockWaiter()]);
+        gate.release();
+        expect(first).toBe('waiting');
+        const done = await Promise.all([x, y]);
+        expect(done.map(r => r.status).sort()).toEqual([
+          'provisioned',
+          'queued',
+        ]);
+      });
+
+      it('lets only one of several concurrent identical requests through', async () => {
+        const h = await setup();
+        const results = await Promise.allSettled(
+          Array.from({ length: 5 }, () =>
+            h.service.createRequest(
+              'user-001@example.com',
+              grant('user-001@example.com', DEV),
+            ),
+          ),
+        );
+        expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+        for (const r of results.filter(x => x.status === 'rejected')) {
+          expect((r as PromiseRejectedResult).reason).toBeInstanceOf(
+            AccessError,
+          );
+          expect((r as PromiseRejectedResult).reason).toMatchObject({
+            code: 'DUPLICATE_REQUEST',
+          });
+        }
+      });
+    });
+
+    describe('replacement', () => {
+      async function withMember(opts: Opts = {}) {
+        const h = await setup(opts);
+        await h.service.createRequest(
+          'user-001@example.com',
+          grant('user-001@example.com'),
+        );
+        return h;
+      }
+      const body = {
+        groupId: VIEW,
+        outgoingUserEmail: 'user-001@example.com',
+        incomingUserEmail: 'user-002@example.com',
+        reason: 'Team change',
+      };
+      const manager = 'manager@example.com';
+      const ctx = { isAdmin: false };
+
+      it('adds the incoming user, then removes the outgoing one, in the same seat', async () => {
+        const h = await withMember();
+        const add = jest.spyOn(h.groups, 'addMember');
+        const remove = jest.spyOn(h.groups, 'removeMember');
+        const r = await h.service.replace(manager, body, ctx);
+        expect(r.status).toBe('provisioned');
+        expect(add.mock.invocationCallOrder[0]).toBeLessThan(
+          remove.mock.invocationCallOrder[0],
+        );
+        expect(h.members('looker-alpha-viewers@example.com')).toEqual([
+          'user-002@example.com',
+        ]);
+        expect(
+          await h.store.getSeat(VIEW, 'user-001@example.com'),
+        ).toBeUndefined();
+        expect(
+          await h.store.getSeat(VIEW, 'user-002@example.com'),
+        ).toBeDefined();
+      });
+
+      it('fails a replacement whose incoming add is refused for good, and keeps the outgoing user seated', async () => {
+        const h = await withMember();
+        const add = jest
+          .spyOn(h.groups, 'addMember')
+          .mockRejectedValueOnce(
+            new GcpCoreError('INVALID_REQUEST', 'not a valid e-mail address'),
+          );
+        const remove = jest.spyOn(h.groups, 'removeMember');
+        const r = await h.service.replace(manager, body, ctx);
+        expect([r.status, r.decisionReason]).toEqual([
+          'failed',
+          'TARGET_REFUSED',
+        ]);
+        expect(remove).not.toHaveBeenCalled();
+        expect(await h.service.retryApproved()).toEqual([]);
+        expect(add).toHaveBeenCalledTimes(1);
+        expect(
+          await h.store.getSeat(VIEW, 'user-001@example.com'),
+        ).toBeDefined();
+      });
+
+      it('retries a failed removal of the outgoing user until it is written', async () => {
+        const h = await withMember();
+        jest
+          .spyOn(h.groups, 'removeMember')
+          .mockRejectedValueOnce(new Error('upstream down'));
+        const r = await h.service.replace(manager, body, ctx);
+        expect(r.status).toBe('provisioned');
+        const flag = await knex(LOOKER_TABLES.audit).where(
+          'action',
+          'looker.replacement.remove_failed',
+        );
+        expect(flag.map(x => x.target)).toEqual(['user-001@example.com']);
+        expect(await h.service.retryApproved()).toHaveLength(1);
+        expect(h.members('looker-alpha-viewers@example.com')).toEqual([
+          'user-002@example.com',
+        ]);
+        expect(
+          await h.store.getSeat(VIEW, 'user-001@example.com'),
+        ).toBeUndefined();
+      });
+
+      it('ends a replacement whose outgoing removal is refused for good: replacement provisioned, removal failed, outgoing seat released', async () => {
+        const h = await withMember();
+        const remove = jest
+          .spyOn(h.groups, 'removeMember')
+          .mockRejectedValue(
+            new GcpCoreError('INVALID_REQUEST', 'not a valid e-mail address'),
+          );
+        const r = await h.service.replace(manager, body, ctx);
+        expect(r.status).toBe('provisioned');
+        const removal = (
+          await h.store.listRequests({ targetEmail: 'user-001@example.com' })
+        ).find(x => x.requestType === 'revoke');
+        expect([removal?.status, removal?.decisionReason]).toEqual([
+          'failed',
+          'TARGET_REFUSED',
+        ]);
+        expect(await h.service.retryApproved()).toEqual([]);
+        expect(remove).toHaveBeenCalledTimes(1);
+        // Terminal, not "retried until written": no remove_failed flag.
+        expect(
+          await knex(LOOKER_TABLES.audit).where(
+            'action',
+            'looker.replacement.remove_failed',
+          ),
+        ).toEqual([]);
+        expect(
+          await h.store.getSeat(VIEW, 'user-001@example.com'),
+        ).toBeUndefined();
+        expect(
+          await h.store.getSeat(VIEW, 'user-002@example.com'),
+        ).toBeDefined();
+        expect(h.logger.warn).toHaveBeenCalledWith(
+          `Request ${removal!.id}: Cloud Identity refused the revoke for good (INVALID_REQUEST); request failed, seat released; the account may still be in the group: remove it by hand`,
+        );
+      });
+
+      it('accepts the same replacement once', async () => {
+        const h = await withMember({ shadowMode: false });
+        jest
+          .spyOn(h.groups, 'addMember')
+          .mockRejectedValueOnce(new Error('upstream down'));
+        const first = await h.service.replace(manager, body, ctx);
+        expect(first.status).toBe('approved');
+        await expect(
+          h.service.replace(manager, body, ctx),
+        ).rejects.toMatchObject({ code: 'DUPLICATE_REQUEST' });
+      });
+
+      it('re-validates on retry: never over the cap after the outgoing user left', async () => {
+        const h = await withMember();
+        jest
+          .spyOn(h.groups, 'addMember')
+          .mockRejectedValueOnce(new Error('upstream down'));
+        const rep = await h.service.replace(manager, body, ctx);
+        expect(rep.status).toBe('approved');
+        await h.service.createRequest('user-001@example.com', revoke());
+        await h.service.createRequest(
+          'user-003@example.com',
+          grant('user-003@example.com'),
+        );
+        await h.service.retryApproved();
+        expect(await h.store.getRequest(rep.id)).toMatchObject({
+          status: 'rejected',
+          decisionReason: 'NOT_A_MEMBER',
+        });
+        expect(h.members('looker-alpha-viewers@example.com')).toEqual([
+          'user-003@example.com',
+        ]);
+      });
+
+      it('never over the cap when the outgoing user leaves while the incoming add is in flight, queue non-empty', async () => {
+        const h = await withMember();
+        const queued = await h.service.createRequest(
+          'user-003@example.com',
+          grant('user-003@example.com'),
+        );
+        expect(queued.status).toBe('queued');
+        // Hold the Cloud Identity add of the incoming user until the outgoing user has revoked.
+        let release!: () => void;
+        const gate = new Promise<void>(r => {
+          release = r;
+        });
+        let reached!: () => void;
+        const inFlight = new Promise<void>(r => {
+          reached = r;
+        });
+        const realAdd = h.groups.addMember.bind(h.groups);
+        jest
+          .spyOn(h.groups, 'addMember')
+          .mockImplementation(async (group: string, email: string) => {
+            if (email === 'user-002@example.com') {
+              reached();
+              await gate;
+            }
+            return realAdd(group, email);
+          });
+        const rep = h.service.replace(manager, body, ctx);
+        await inFlight;
+        const left = await h.service.createRequest(
+          'user-001@example.com',
+          revoke(),
+        );
+        expect(left.status).toBe('revoked');
+        expect((await h.store.getRequest(queued.id))!.status).toBe(
+          'provisioned',
+        );
+        release();
+        const done = await rep;
+        expect(done).toMatchObject({
+          status: 'rejected',
+          decisionReason: 'NOT_A_MEMBER',
+        });
+        await h.service.retryApproved();
+        expect(
+          (await h.store.listSeats({ groupId: VIEW })).map(s => s.userEmail),
+        ).toEqual(['user-003@example.com']);
+        expect(h.members('looker-alpha-viewers@example.com')).toEqual([
+          'user-003@example.com',
+        ]);
+        expect(await h.store.listRequests({ statuses: ['approved'] })).toEqual(
+          [],
+        );
+      });
+
+      it('undoes the incoming add on retry when the first undo failed', async () => {
+        const h = await withMember();
+        let release!: () => void;
+        const gate = new Promise<void>(r => {
+          release = r;
+        });
+        let reached!: () => void;
+        const inFlight = new Promise<void>(r => {
+          reached = r;
+        });
+        const realAdd = h.groups.addMember.bind(h.groups);
+        jest
+          .spyOn(h.groups, 'addMember')
+          .mockImplementation(async (group: string, email: string) => {
+            if (email === 'user-002@example.com') {
+              reached();
+              await gate;
+            }
+            return realAdd(group, email);
+          });
+        const rep = h.service.replace(manager, body, ctx);
+        await inFlight;
+        await h.service.createRequest('user-001@example.com', revoke());
+        await h.service.createRequest(
+          'user-003@example.com',
+          grant('user-003@example.com'),
+        );
+        jest
+          .spyOn(h.groups, 'removeMember')
+          .mockRejectedValueOnce(new Error('upstream down'));
+        release();
+        expect((await rep).status).toBe('rejected');
+        expect(h.members('looker-alpha-viewers@example.com')).toEqual([
+          'user-002@example.com',
+          'user-003@example.com',
+        ]);
+        const flag = await knex(LOOKER_TABLES.audit).where(
+          'action',
+          'looker.replacement.undo_failed',
+        );
+        expect(flag.map(x => x.target)).toEqual(['user-002@example.com']);
+        await h.service.retryApproved();
+        expect(h.members('looker-alpha-viewers@example.com')).toEqual([
+          'user-003@example.com',
+        ]);
+        expect(
+          (await h.store.listSeats({ groupId: VIEW })).map(s => s.userEmail),
+        ).toEqual(['user-003@example.com']);
+      });
+
+      it('answers 503 when the directory cannot confirm the incoming user', async () => {
+        const h = await withMember({
+          activity: { 'user-002@example.com': 'unknown' },
+        });
+        await expect(
+          h.service.replace(manager, body, ctx),
+        ).rejects.toMatchObject({ code: 'UPSTREAM_UNAVAILABLE', status: 503 });
+      });
+
+      it.each([
+        ['a non-manager', 'user-009@example.com', {}, 'NOT_ALLOWED'],
+        [
+          'an inactive incoming user',
+          manager,
+          { activity: { 'user-002@example.com': 'inactive' as const } },
+          'INCOMING_INACTIVE',
+        ],
+      ])('refuses %s', async (_n, actor, opts, code) => {
+        const h = await withMember(opts);
+        await expect(h.service.replace(actor, body, ctx)).rejects.toMatchObject(
+          {
+            code,
+          },
+        );
+      });
+    });
+  },
+);

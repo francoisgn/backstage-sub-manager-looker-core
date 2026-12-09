@@ -1,7 +1,7 @@
 # 0002 — Looker and Google data access: groups write, Looker API 4.0 read-only, licence tier derived from permissions
 
-**Status:** Proposed — 2026-12-06 (agent); the points marked "open question" are tracked in `status: needs-decision`
-issues
+**Status:** Accepted — 2026-12-06 (operator, session of 2026-12-06; `docs/DECISIONS.md` › `tiers.official`,
+`looker.api-user`, `looker.activity-query`, `looker.authentication`; issues #30 to #33)
 
 ## Context
 
@@ -22,8 +22,9 @@ Facts:
    `see_users`, `use_sql_runner`, `save_agents`, `admin_agents`; Viewer if `access_data` and none of the above
    ([Roles, section "Permissions and Looker licenses"](https://docs.cloud.google.com/looker/docs/admin-panel-users-roles)).
    Granting `chat_with_explore` to a Viewer does not raise the tier (same page).
-3. **Access through IAM.** Sign-in needs the IAM role `roles/looker.instanceUser`; principals can be users, groups or
-   domains ([Access control](https://docs.cloud.google.com/looker/docs/looker-core-access-control)). Users are created
+3. **Access through IAM.** Sign-in needs the permission `looker.instances.login`, held by the predefined roles
+   `roles/looker.instanceUser`, `roles/looker.viewer` and `roles/looker.admin` (not by `roles/looker.schemaViewer`);
+   principals can be users, groups or domains ([Access control](https://docs.cloud.google.com/looker/docs/looker-core-access-control)). Users are created
    at first sign-in; access is removed through IAM, and the account still appears active on the Users page
    ([User management](https://docs.cloud.google.com/looker/docs/looker-core-user-management)).
 4. **Group mirroring.** With Google OAuth, Looker can mirror Google Groups into Looker groups and assign Looker roles
@@ -58,11 +59,12 @@ Facts:
   (`licenceTier`, default its own id when it is one of the three) for cost and caps (ADR 0003).
 - **Looker API 4.0** is called with a read-only API user; the token is cached in memory until `expires_in` minus a
   margin, refreshed on 401 once, never logged. Inventory uses `limit`/`offset` paging.
-- **Telemetry** comes from `system__activity` through `POST /queries/run/json`; the field list lives in one constant
-  of the client, behind an interface with a simulator, until the open question below is closed.
+- **Telemetry** comes from `system__activity` through `POST /queries/run/json`; the view and field names are a
+  constant (`DEFAULT_ACTIVITY_QUERY`, the simulator's names) overridable by `providers.lookerApi.activityQuery`,
+  required with a live Looker API (decision `looker.activity-query`).
 - Every client has a deterministic simulator selected by `providers.*.mode: simulated` (SUITE.md §5).
 
-## Open questions (tracked as `status: needs-decision` issues)
+## Open questions, decided by the operator on 2026-12-06 (#31, #32, #33)
 
 1. The minimal Looker permission set of the API user: `see_users` and `see_system_activity` are documented; whether
    listing groups (`GET /groups`) and roles with their permission sets (`GET /roles`) needs more (for example
@@ -72,8 +74,14 @@ Facts:
 3. Whether group mirroring applies when the instance uses Workforce Identity Federation or SAML/OIDC instead of
    Google OAuth (the mirroring page covers Google OAuth only).
 
+Decisions: (1) a read-only API user, plus the configuration fallback `roleTierFallback` (role name -> licence tier)
+when it cannot read permission sets; (2) the field list is a constant overridable by configuration; (3) Google OAuth
+only in v1 (`environments[].authentication: google-oauth`, anything else refused at start), nested groups out of
+scope.
+
 ## Consequences
 
 - No Looker admin credential is ever needed; the blast radius of the plugin is the managed groups.
 - Drift must tolerate the sign-in delay of fact 4.
-- Until the open questions close, the live Looker client is wired but its activity query is configuration-overridable.
+- The live Looker client is wired; its activity query comes from configuration, and a live API needs the instance's
+  System Activity names in `providers.lookerApi.activityQuery`.

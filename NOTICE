@@ -1,4 +1,5 @@
-backstage-looker-core-admin (repository backstage-sub-manager-looker-core)
+backstage-looker-core-admin (repository gcp-backstage-plugins/backstage-looker-core-admin, formerly
+francoisgn/backstage-sub-manager-looker-core)
 Copyright 2026 The backstage-looker-core-admin authors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).

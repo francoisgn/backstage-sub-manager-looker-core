@@ -1,6 +1,46 @@
-import { mockServices, startTestBackend } from '@backstage/backend-test-utils';
+import {
+  mockCredentials,
+  mockServices,
+  startTestBackend,
+  TestDatabases,
+} from '@backstage/backend-test-utils';
+import { catalogServiceMock } from '@backstage/plugin-catalog-node/testUtils';
 import request from 'supertest';
-import { lookerCoreAdminPlugin } from './plugin';
+import { activityFor, lookerCoreAdminPlugin, providerProblems } from './plugin';
+import { readLookerCoreAdminConfig } from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
+
+jest.setTimeout(60_000);
+const databases = TestDatabases.create({ ids: ['POSTGRES_16'] });
+
+const validSection = {
+  environments: [
+    {
+      id: 'dev',
+      name: 'Dev',
+      lookerBaseUrl: 'https://looker.example.com',
+      authentication: 'google-oauth',
+    },
+  ],
+  tiers: { viewer: {} },
+  governance: {
+    managedGroups: [
+      {
+        env: 'dev',
+        domain: 'domain-alpha',
+        roleTier: 'viewer',
+        groupEmail: 'looker-alpha-viewers@example.com',
+        preApproved: true,
+      },
+    ],
+  },
+};
+
+const userEntity = {
+  apiVersion: 'backstage.io/v1alpha1',
+  kind: 'User',
+  metadata: { name: 'user-001', namespace: 'default' },
+  spec: { profile: { email: 'User-001@Example.com' }, memberOf: [] },
+};
 
 describe('lookerCoreAdminPlugin', () => {
   it('answers GET /api/looker-core-admin/v1/health without credentials', async () => {
@@ -25,5 +65,327 @@ describe('lookerCoreAdminPlugin', () => {
     );
     const res = await request(server).get('/api/looker-core-admin/v1/health');
     expect(res.status).toBe(200);
+  });
+
+  it('refuses to start on an invalid section and logs the key path, never the value', async () => {
+    const logger = mockServices.logger.mock();
+    const secret = 's3cr3t-value-never-logged';
+    const start = startTestBackend({
+      features: [
+        lookerCoreAdminPlugin,
+        logger.factory,
+        mockServices.rootConfig.factory({
+          data: {
+            lookerCoreAdmin: {
+              environments: [
+                {
+                  id: 'dev',
+                  name: 'Dev',
+                  lookerBaseUrl: 'http://looker.example.com',
+                  authentication: 'google-oauth',
+                  lookerApi: { clientId: 'id', clientSecret: secret },
+                },
+              ],
+            },
+          },
+        }),
+      ],
+    });
+
+    await expect(start).rejects.toThrow(
+      'lookerCoreAdmin.environments[0].lookerBaseUrl',
+    );
+    const logged = JSON.stringify([
+      logger.error.mock.calls,
+      logger.warn.mock.calls,
+      logger.info.mock.calls,
+    ]);
+    expect(logged).toContain('lookerCoreAdmin.environments[0].lookerBaseUrl');
+    expect(logged).not.toContain(secret);
+    expect(logged).not.toContain('http://looker.example.com');
+  });
+
+  describe.each(databases.eachSupportedId())(
+    'configured, on %p',
+    databaseId => {
+      async function start(prepare?: (knex: any) => Promise<void>) {
+        const knex = await databases.init(databaseId);
+        await prepare?.(knex);
+        const logger = mockServices.logger.mock();
+        const backend = await startTestBackend({
+          features: [
+            lookerCoreAdminPlugin,
+            logger.factory,
+            mockServices.database.factory({ knex }),
+            catalogServiceMock.factory({ entities: [userEntity] }),
+            mockServices.rootConfig.factory({
+              data: { lookerCoreAdmin: validSection },
+            }),
+          ],
+        });
+        return { ...backend, logger, knex };
+      }
+      const asUser = {
+        Authorization: mockCredentials.user.header('user:default/user-001'),
+      };
+
+      it('migrates, seeds the managed groups, reports shadow mode and serves the routes', async () => {
+        const { server, logger } = await start();
+        expect(logger.info).toHaveBeenCalledWith(
+          expect.stringContaining('shadow mode on'),
+        );
+        const health = await request(server).get(
+          '/api/looker-core-admin/v1/health',
+        );
+        expect([health.status, health.body]).toEqual([200, { status: 'ok' }]);
+        const groups = await request(server)
+          .get('/api/looker-core-admin/v1/groups')
+          .set(asUser);
+        expect(groups.status).toBe(200);
+        expect(groups.body.items.map((g: any) => g.groupEmail)).toEqual([
+          'looker-alpha-viewers@example.com',
+        ]);
+        // The identity comes from the catalog user's e-mail, lowercased.
+        const me = await request(server)
+          .get('/api/looker-core-admin/v1/me')
+          .set(asUser);
+        expect(me.body.email).toBe('user-001@example.com');
+      });
+
+      it('creates a request end to end in shadow mode: approved, nothing written', async () => {
+        const { server } = await start();
+        const res = await request(server)
+          .post('/api/looker-core-admin/v1/requests')
+          .set(asUser)
+          .send({
+            requestType: 'grant',
+            groupId: 'dev:looker-alpha-viewers@example.com',
+            justification: 'Dashboards',
+          });
+        expect([res.status, res.body.status]).toEqual([201, 'approved']);
+      });
+
+      it('answers 401 without credentials on every route but health', async () => {
+        const { server } = await start();
+        const res = await request(server)
+          .get('/api/looker-core-admin/v1/me')
+          .set('Authorization', mockCredentials.none.header());
+        expect(res.status).toBe(401);
+      });
+
+      it('reports degraded health and refuses writes when the migrations fail', async () => {
+        const { server, logger } = await start(async knex => {
+          // A table in the way of the first migration.
+          await knex.schema.createTable('looker_managed_groups', (t: any) => {
+            t.integer('x');
+          });
+        });
+        expect(logger.error).toHaveBeenCalledWith(
+          expect.stringContaining('migrations failed'),
+        );
+        const health = await request(server).get(
+          '/api/looker-core-admin/v1/health',
+        );
+        expect([health.status, health.body]).toEqual([
+          503,
+          { status: 'degraded' },
+        ]);
+        const res = await request(server)
+          .post('/api/looker-core-admin/v1/requests')
+          .set(asUser)
+          .send({
+            requestType: 'grant',
+            groupId: 'dev:looker-alpha-viewers@example.com',
+            justification: 'Dashboards',
+          });
+        expect([res.status, res.body.error?.code]).toEqual([
+          503,
+          'UPSTREAM_UNAVAILABLE',
+        ]);
+      });
+    },
+  );
+
+  it('refuses to start on an instance that does not sign in with Google OAuth, saying why', async () => {
+    const logger = mockServices.logger.mock();
+    const start = startTestBackend({
+      features: [
+        lookerCoreAdminPlugin,
+        logger.factory,
+        mockServices.rootConfig.factory({
+          data: {
+            lookerCoreAdmin: {
+              ...validSection,
+              environments: [
+                {
+                  ...validSection.environments[0],
+                  authentication: 'workforce-identity',
+                },
+              ],
+            },
+          },
+        }),
+      ],
+    });
+    await expect(start).rejects.toThrow(
+      'lookerCoreAdmin.environments[0].authentication',
+    );
+    expect(JSON.stringify(logger.error.mock.calls)).toContain(
+      'only google-oauth is supported in v1',
+    );
+  });
+
+  it('refuses to start live writes on gcp-core simulated clients, logging keys only', async () => {
+    const logger = mockServices.logger.mock();
+    const start = startTestBackend({
+      features: [
+        lookerCoreAdminPlugin,
+        logger.factory,
+        mockServices.rootConfig.factory({
+          data: {
+            lookerCoreAdmin: {
+              ...validSection,
+              shadowMode: false,
+              providers: {
+                cloudIdentity: { mode: 'google' },
+                directory: { mode: 'gcp-core' },
+              },
+            },
+          },
+        }),
+      ],
+    });
+    await expect(start).rejects.toThrow('provider configuration');
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('gcpCore.clients.mode is simulated'),
+    );
+  });
+});
+
+describe('providerProblems', () => {
+  const cfg = (extra: Record<string, unknown>) => {
+    const r = readLookerCoreAdminConfig(
+      { ...validSection, ...extra },
+      { production: false },
+    );
+    if (!r.configured || !r.config) throw new Error(JSON.stringify(r));
+    return r.config;
+  };
+  const settings = (clientsMode: string, directoryMode: string) =>
+    ({ settings: { clientsMode, directoryMode } } as any);
+
+  it.each([
+    // [extra config, gcp-core clients, gcp-core directory, expected key in the problem or none]
+    [
+      {
+        shadowMode: false,
+        providers: {
+          cloudIdentity: { mode: 'google' },
+          directory: { mode: 'gcp-core' },
+        },
+      },
+      'simulated',
+      'http',
+      'gcpCore.clients.mode',
+    ],
+    [
+      {
+        shadowMode: false,
+        providers: {
+          cloudIdentity: { mode: 'google' },
+          directory: { mode: 'gcp-core' },
+        },
+      },
+      'google',
+      'http',
+      undefined,
+    ],
+    [
+      { shadowMode: true, providers: { cloudIdentity: { mode: 'google' } } },
+      'simulated',
+      'simulated',
+      undefined,
+    ],
+    [
+      { providers: { directory: { mode: 'catalog' } } },
+      'simulated',
+      'http',
+      'set gcpCore.directory.mode to catalog',
+    ],
+    [
+      { providers: { directory: { mode: 'catalog' } } },
+      'simulated',
+      'catalog',
+      undefined,
+    ],
+    [
+      { providers: { directory: { mode: 'gcp-core' } } },
+      'simulated',
+      'simulated',
+      'every real account would be unknown',
+    ],
+    [
+      { providers: { directory: { mode: 'gcp-core' } } },
+      'simulated',
+      'http',
+      undefined,
+    ],
+  ] as const)(
+    '%j with gcp-core %s/%s -> %s',
+    (extra, clients, directory, expected) => {
+      const problems = providerProblems(
+        cfg(extra),
+        settings(clients, directory),
+      );
+      expect(problems).toHaveLength(expected === undefined ? 0 : 1);
+      expect(problems.join('\n')).toContain(expected ?? '');
+    },
+  );
+});
+
+describe('activityFor', () => {
+  const cfg = (() => {
+    const r = readLookerCoreAdminConfig(
+      { ...validSection, providers: { directory: { mode: 'gcp-core' } } },
+      { production: false },
+    );
+    if (!r.configured || !r.config) throw new Error(JSON.stringify(r));
+    return r.config;
+  })();
+  const gcpCoreWith = (getAccount: (email: string) => Promise<unknown>) =>
+    ({ directory: { getAccount } } as any);
+
+  it.each([
+    ['active', 'active'],
+    ['inactive', 'inactive'],
+    // gcp-core names the account but cannot say (an unlisted status): never reduced to inactive.
+    ['unknown', 'unknown'],
+  ] as const)(
+    'passes the activity %s of a named account through as %s',
+    async (activity, expected) => {
+      const of = activityFor(
+        cfg,
+        gcpCoreWith(async email => ({ email, activity, attributes: {} })),
+      );
+      await expect(of('user-001@example.com')).resolves.toBe(expected);
+    },
+  );
+
+  it('answers unknown for an account the directory does not know', async () => {
+    const of = activityFor(
+      cfg,
+      gcpCoreWith(async () => undefined),
+    );
+    await expect(of('user-001@example.com')).resolves.toBe('unknown');
+  });
+
+  it('lets a lookup error propagate (the service logs it and treats it as unknown)', async () => {
+    const of = activityFor(
+      cfg,
+      gcpCoreWith(async () => {
+        throw new Error('outage');
+      }),
+    );
+    await expect(of('user-001@example.com')).rejects.toThrow('outage');
   });
 });

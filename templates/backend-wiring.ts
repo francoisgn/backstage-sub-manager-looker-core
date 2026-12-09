@@ -5,10 +5,11 @@ const backend = createBackend();
 // ... your existing features
 backend.add(import('@backstage/plugin-scaffolder-backend'));
 backend.add(import('@backstage/plugin-permission-backend'));
-// The plugin (REST /api/looker-core-admin/v1, store, jobs):
-backend.add(import('@belayline/backstage-plugin-looker-core-admin-backend'));
+// The plugin (REST /api/looker-core-admin/v1, store, jobs). It needs the catalog backend (user e-mails) and uses the
+// shared gcp-core service (one instance per backend, configured under gcpCore.*; simulated when unconfigured):
+backend.add(import('@gcp-backstage/backstage-plugin-looker-core-admin-backend'));
 // The Scaffolder actions looker-core:access:request, looker-core:access:replace-user, looker-core:team:onboard:
 backend.add(
-  import('@belayline/backstage-plugin-scaffolder-backend-module-looker-core-admin'),
+  import('@gcp-backstage/backstage-plugin-scaffolder-backend-module-looker-core-admin'),
 );
 backend.start();

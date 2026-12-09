@@ -1902,6 +1902,30 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@backstage/plugin-catalog-node@npm:^3.0.0":
+  version: 3.0.0
+  resolution: "@backstage/plugin-catalog-node@npm:3.0.0"
+  dependencies:
+    "@backstage/backend-plugin-api": "npm:^1.12.0"
+    "@backstage/catalog-client": "npm:^1.16.4"
+    "@backstage/catalog-model": "npm:^1.10.3"
+    "@backstage/errors": "npm:^1.4.0"
+    "@backstage/plugin-catalog-common": "npm:^1.2.2"
+    "@backstage/plugin-permission-common": "npm:^0.9.13"
+    "@backstage/plugin-permission-node": "npm:^0.11.6"
+    "@backstage/types": "npm:^1.2.2"
+    "@opentelemetry/api": "npm:^1.9.0"
+    lodash: "npm:^4.17.21"
+    yaml: "npm:^2.0.0"
+  peerDependencies:
+    "@backstage/backend-test-utils": ^1.12.0
+  peerDependenciesMeta:
+    "@backstage/backend-test-utils":
+      optional: true
+  checksum: 10c0/5184d0c4d0a432e3496eed44663239ebb350a0fa6ef49f23273247252c8bfca0f186eb1d514382d19018fe0c49097f9b909961efd6fda86ceb041cb5fe5b468b
+  languageName: node
+  linkType: hard
+
 "@backstage/plugin-events-node@npm:^0.5.0":
   version: 0.5.0
   resolution: "@backstage/plugin-events-node@npm:0.5.0"
@@ -1916,6 +1940,26 @@ __metadata:
     express: "npm:^4.22.0"
     uri-template: "npm:^2.0.0"
   checksum: 10c0/785d58b95e10912cbf5985fcfef22ba912e239371fc91ddc8712f022d186e97322504fdb08fd9dc6ff323e782f8fcada93f23494a1d183306b4fe416d3a58cd9
+  languageName: node
+  linkType: hard
+
+"@backstage/plugin-notifications-common@npm:^0.2.6":
+  version: 0.2.6
+  resolution: "@backstage/plugin-notifications-common@npm:0.2.6"
+  dependencies:
+    "@backstage/config": "npm:^1.3.11"
+    "@backstage/types": "npm:^1.2.2"
+  checksum: 10c0/0180700ffb6c950cd047ae20cf97765689fdb8397bf4c3b561b4d894a8835161049772e8df8e19af26cd03dec3ea66b0a8e8443dc70c04eb9c9caa8ff903ecef
+  languageName: node
+  linkType: hard
+
+"@backstage/plugin-notifications-node@npm:^0.2.32":
+  version: 0.2.32
+  resolution: "@backstage/plugin-notifications-node@npm:0.2.32"
+  dependencies:
+    "@backstage/backend-plugin-api": "npm:^1.12.0"
+    "@backstage/plugin-notifications-common": "npm:^0.2.6"
+  checksum: 10c0/ce6e5f0c75e8af22784b229d2385397afcd2cdad729769ac19a610b1eb6b459366f55f20935f2a58378680831cf7acb56f3d899972c0202134958d76aedf386b
   languageName: node
   linkType: hard
 
@@ -2078,66 +2122,6 @@ __metadata:
   checksum: 10c0/6b80ae4cb3db53f486da2dc63b6e190a74c8c3cca16bb2733f234a0b6a9382b09b146488ae08e2b22cf00f6c83e20f3e040a2f7894f05c045c946d6a090b1d52
   languageName: node
   linkType: hard
-
-"@belayline/backstage-plugin-looker-core-admin-backend@workspace:plugins/looker-core-admin-backend":
-  version: 0.0.0-use.local
-  resolution: "@belayline/backstage-plugin-looker-core-admin-backend@workspace:plugins/looker-core-admin-backend"
-  dependencies:
-    "@backstage/backend-plugin-api": "npm:^1.12.0"
-    "@backstage/backend-test-utils": "npm:^1.12.0"
-    "@backstage/cli": "npm:^0.36.8"
-    "@belayline/backstage-plugin-looker-core-admin-common": "workspace:^"
-    "@types/express": "npm:^4.17.25"
-    "@types/supertest": "npm:^7.2.1"
-    express: "npm:^4.22.1"
-    knex: "npm:^3.1.0"
-    pg: "npm:^8.16.3"
-    supertest: "npm:^7.3.2"
-    typescript: "npm:~5.9.0"
-    zod: "npm:^4.6.7"
-  languageName: unknown
-  linkType: soft
-
-"@belayline/backstage-plugin-looker-core-admin-common@workspace:^, @belayline/backstage-plugin-looker-core-admin-common@workspace:plugins/looker-core-admin-common":
-  version: 0.0.0-use.local
-  resolution: "@belayline/backstage-plugin-looker-core-admin-common@workspace:plugins/looker-core-admin-common"
-  dependencies:
-    "@backstage/cli": "npm:^0.36.8"
-    "@backstage/plugin-permission-common": "npm:^0.9.13"
-    zod: "npm:^4.6.7"
-  languageName: unknown
-  linkType: soft
-
-"@belayline/backstage-plugin-looker-core-admin@workspace:plugins/looker-core-admin":
-  version: 0.0.0-use.local
-  resolution: "@belayline/backstage-plugin-looker-core-admin@workspace:plugins/looker-core-admin"
-  dependencies:
-    "@backstage/cli": "npm:^0.36.8"
-    "@backstage/frontend-plugin-api": "npm:^1.0.0"
-    "@belayline/backstage-plugin-looker-core-admin-common": "workspace:^"
-    eslint: "npm:^8.57.1"
-    react: "npm:^18.0.2"
-    react-dom: "npm:^18.0.2"
-    react-router-dom: "npm:^7.18.6"
-  peerDependencies:
-    react: ^18.0.0
-    react-dom: ^18.0.0
-    react-router-dom: ^6.30.2 || ^7.18.3
-  languageName: unknown
-  linkType: soft
-
-"@belayline/backstage-plugin-scaffolder-backend-module-looker-core-admin@workspace:plugins/scaffolder-backend-module-looker-core-admin":
-  version: 0.0.0-use.local
-  resolution: "@belayline/backstage-plugin-scaffolder-backend-module-looker-core-admin@workspace:plugins/scaffolder-backend-module-looker-core-admin"
-  dependencies:
-    "@backstage/backend-plugin-api": "npm:^1.12.0"
-    "@backstage/backend-test-utils": "npm:^1.12.0"
-    "@backstage/cli": "npm:^0.36.8"
-    "@backstage/plugin-scaffolder-node": "npm:^1.0.1"
-    "@backstage/plugin-scaffolder-node-test-utils": "npm:^0.3.17"
-    "@belayline/backstage-plugin-looker-core-admin-common": "workspace:^"
-  languageName: unknown
-  linkType: soft
 
 "@changesets/types@npm:^4.0.1":
   version: 4.1.0
@@ -2441,6 +2425,102 @@ __metadata:
   checksum: 10c0/cf0c2f790669cccf3a1fd6d9fb71defdf90d5ccabca6ea265829288291cad18f19fee115932e9a44e16bba94d1f093f92a1cdb197e88b60a5b7a2f6a923bf01d
   languageName: node
   linkType: hard
+
+"@gcp-backstage/backstage-plugin-gcp-core-common@git+https://github.com/gcp-backstage-plugins/backstage-gcp-core.git#workspace=@gcp-backstage/backstage-plugin-gcp-core-common&commit=11f268df943379947565c88b15c3d6d88d757a22":
+  version: 0.1.0
+  resolution: "@gcp-backstage/backstage-plugin-gcp-core-common@https://github.com/gcp-backstage-plugins/backstage-gcp-core.git#workspace=%40gcp-backstage%2Fbackstage-plugin-gcp-core-common&commit=11f268df943379947565c88b15c3d6d88d757a22"
+  dependencies:
+    "@backstage/plugin-permission-common": "npm:^0.9.13"
+    zod: "npm:^4.6.7"
+  checksum: 10c0/1f5c81da5111bf2daa203f305cc2425f895f66cdf4220a4be13ce039eb3814a9733f08c310ee6f706456e9f16e9caa90cd1a5f915278883ae35ce8ed1ace5701
+  languageName: node
+  linkType: hard
+
+"@gcp-backstage/backstage-plugin-gcp-core-node@git+https://github.com/gcp-backstage-plugins/backstage-gcp-core.git#workspace=@gcp-backstage/backstage-plugin-gcp-core-node&commit=11f268df943379947565c88b15c3d6d88d757a22":
+  version: 0.1.0
+  resolution: "@gcp-backstage/backstage-plugin-gcp-core-node@https://github.com/gcp-backstage-plugins/backstage-gcp-core.git#workspace=%40gcp-backstage%2Fbackstage-plugin-gcp-core-node&commit=11f268df943379947565c88b15c3d6d88d757a22"
+  dependencies:
+    "@backstage/backend-plugin-api": "npm:^1.12.0"
+    "@backstage/catalog-client": "npm:^1.16.4"
+    "@backstage/catalog-model": "npm:^1.10.3"
+    "@backstage/config": "npm:^1.3.11"
+    "@backstage/errors": "npm:^1.4.0"
+    "@backstage/plugin-catalog-node": "npm:^3.0.0"
+    "@backstage/plugin-notifications-node": "npm:^0.2.32"
+    "@gcp-backstage/backstage-plugin-gcp-core-common": "npm:^0.1.0"
+    google-auth-library: "npm:^9.15.1"
+    knex: "npm:^3.0.0"
+    nodemailer: "npm:^10.6.1"
+    zod: "npm:^4.6.7"
+  checksum: 10c0/64a01ec7bd9c6838a88ffb1a63301a33343e5bb82975c5af5419249ac7c2ce64b8c5eac9b07822325b3acc71e9fcb439c201ae760121793e4476657a5be43c3b
+  languageName: node
+  linkType: hard
+
+"@gcp-backstage/backstage-plugin-looker-core-admin-backend@workspace:plugins/looker-core-admin-backend":
+  version: 0.0.0-use.local
+  resolution: "@gcp-backstage/backstage-plugin-looker-core-admin-backend@workspace:plugins/looker-core-admin-backend"
+  dependencies:
+    "@backstage/backend-plugin-api": "npm:^1.12.0"
+    "@backstage/backend-test-utils": "npm:^1.12.0"
+    "@backstage/cli": "npm:^0.36.8"
+    "@backstage/plugin-catalog-node": "npm:^3.0.0"
+    "@backstage/plugin-permission-common": "npm:^0.9.13"
+    "@gcp-backstage/backstage-plugin-gcp-core-common": "git+https://github.com/gcp-backstage-plugins/backstage-gcp-core.git#workspace=@gcp-backstage/backstage-plugin-gcp-core-common&commit=11f268df943379947565c88b15c3d6d88d757a22"
+    "@gcp-backstage/backstage-plugin-gcp-core-node": "git+https://github.com/gcp-backstage-plugins/backstage-gcp-core.git#workspace=@gcp-backstage/backstage-plugin-gcp-core-node&commit=11f268df943379947565c88b15c3d6d88d757a22"
+    "@gcp-backstage/backstage-plugin-looker-core-admin-common": "workspace:^"
+    "@types/express": "npm:^4.17.25"
+    "@types/supertest": "npm:^7.2.1"
+    express: "npm:^4.22.1"
+    knex: "npm:^3.1.0"
+    pg: "npm:^8.16.3"
+    supertest: "npm:^7.3.2"
+    typescript: "npm:~5.9.0"
+    zod: "npm:^4.6.7"
+  languageName: unknown
+  linkType: soft
+
+"@gcp-backstage/backstage-plugin-looker-core-admin-common@workspace:^, @gcp-backstage/backstage-plugin-looker-core-admin-common@workspace:plugins/looker-core-admin-common":
+  version: 0.0.0-use.local
+  resolution: "@gcp-backstage/backstage-plugin-looker-core-admin-common@workspace:plugins/looker-core-admin-common"
+  dependencies:
+    "@backstage/cli": "npm:^0.36.8"
+    "@backstage/plugin-permission-common": "npm:^0.9.13"
+    "@gcp-backstage/backstage-plugin-gcp-core-common": "git+https://github.com/gcp-backstage-plugins/backstage-gcp-core.git#workspace=@gcp-backstage/backstage-plugin-gcp-core-common&commit=11f268df943379947565c88b15c3d6d88d757a22"
+    yaml: "npm:^2.2.2"
+    zod: "npm:^4.6.7"
+  languageName: unknown
+  linkType: soft
+
+"@gcp-backstage/backstage-plugin-looker-core-admin@workspace:plugins/looker-core-admin":
+  version: 0.0.0-use.local
+  resolution: "@gcp-backstage/backstage-plugin-looker-core-admin@workspace:plugins/looker-core-admin"
+  dependencies:
+    "@backstage/cli": "npm:^0.36.8"
+    "@backstage/frontend-plugin-api": "npm:^1.0.0"
+    "@gcp-backstage/backstage-plugin-looker-core-admin-common": "workspace:^"
+    eslint: "npm:^8.57.1"
+    react: "npm:^18.0.2"
+    react-dom: "npm:^18.0.2"
+    react-router-dom: "npm:^7.18.6"
+  peerDependencies:
+    react: ^18.0.0
+    react-dom: ^18.0.0
+    react-router-dom: ^6.30.2 || ^7.18.3
+  languageName: unknown
+  linkType: soft
+
+"@gcp-backstage/backstage-plugin-scaffolder-backend-module-looker-core-admin@workspace:plugins/scaffolder-backend-module-looker-core-admin":
+  version: 0.0.0-use.local
+  resolution: "@gcp-backstage/backstage-plugin-scaffolder-backend-module-looker-core-admin@workspace:plugins/scaffolder-backend-module-looker-core-admin"
+  dependencies:
+    "@backstage/backend-plugin-api": "npm:^1.12.0"
+    "@backstage/backend-test-utils": "npm:^1.12.0"
+    "@backstage/cli": "npm:^0.36.8"
+    "@backstage/plugin-scaffolder-node": "npm:^1.0.1"
+    "@backstage/plugin-scaffolder-node-test-utils": "npm:^0.3.17"
+    "@gcp-backstage/backstage-plugin-looker-core-admin-common": "workspace:^"
+  languageName: unknown
+  linkType: soft
 
 "@google-cloud/paginator@npm:^5.0.0":
   version: 5.0.2
@@ -10862,7 +10942,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"google-auth-library@npm:^9.6.3":
+"google-auth-library@npm:^9.15.1, google-auth-library@npm:^9.6.3":
   version: 9.15.1
   resolution: "google-auth-library@npm:9.15.1"
   dependencies:
@@ -13676,13 +13756,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"minimatch@npm:^11.0.1, minimatch@npm:^11.0.5":
-  version: 11.0.9
-  resolution: "minimatch@npm:11.0.9"
+"minimatch@npm:^11.0.10":
+  version: 11.0.10
+  resolution: "minimatch@npm:11.0.10"
   dependencies:
     "@isaacs/nonrecursive-glob-match": "npm:^1.1.0"
     brace-expansion: "npm:^5.0.12"
-  checksum: 10c0/17c8b5caebaa8c1ecc1c6d58028d192f0e94ebe03976bb9f348920c107cde3185614f74543fe40dfc79ecf0bd74158b816633fc9a8f66da32c0d5327ecbb91e9
+  checksum: 10c0/076259fbe3668047a9ca9ac46aac1eccf3cf2e2ffa6df3ff1fab0f0d628cd197b5d30576639b7e3c7e99a1966a5a5eb6eb5260108f76877c1a73339eabf7c70c
   languageName: node
   linkType: hard
 
@@ -14109,6 +14189,13 @@ __metadata:
     util: "npm:^0.12.4"
     vm-browserify: "npm:^1.0.1"
   checksum: 10c0/5b0cb5d4499b1b1c73f54db3e9e69b2a3a8aebe2ead2e356b0a03c1dfca6b5c5d2f6516e24301e76dc7b68999b9d0ae3da6c3f1dec421eed80ad6cb9eec0f356
+  languageName: node
+  linkType: hard
+
+"nodemailer@npm:^10.6.1":
+  version: 10.6.2
+  resolution: "nodemailer@npm:10.6.2"
+  checksum: 10c0/10fa68112e6095e76da2591c46ee9af0011004cdd992502d4d31033973709a1049146c4257306911aafbbada52c91540c415d5cce191a8f5ebee028d6a88087d
   languageName: node
   linkType: hard
 
@@ -17652,16 +17739,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tar@npm:^7.5.21, tar@npm:^7.5.7":
-  version: 7.5.23
-  resolution: "tar@npm:7.5.23"
+"tar@npm:^7.5.24":
+  version: 7.5.24
+  resolution: "tar@npm:7.5.24"
   dependencies:
     "@isaacs/fs-minipass": "npm:^4.0.0"
     chownr: "npm:^3.0.0"
     minipass: "npm:^7.1.2"
     minizlib: "npm:^3.1.0"
     yallist: "npm:^5.0.0"
-  checksum: 10c0/41324dc475f655e6a322729dacac14e3114ed4b18cba350be5d1eb52b1aa2794a1c78c2a5b7f49d3d15f53c058158168121eaf6c5d2f75a0a9565b344bf3a18a
+  checksum: 10c0/6e9b955e6af05fdabf0400cd166f45795c7595657906a9afb1a86fe94a491936e1a7c1d068ec9ab8145db0fea66f0294db0a23f2e0183124d110df450f154275
   languageName: node
   linkType: hard
 
@@ -18761,29 +18848,18 @@ __metadata:
   languageName: node
   linkType: hard
 
-"websocket-driver@npm:>=0.5.1":
-  version: 0.8.0
-  resolution: "websocket-driver@npm:0.8.0"
+"websocket-driver@npm:^0.8.3":
+  version: 0.8.3
+  resolution: "websocket-driver@npm:0.8.3"
   dependencies:
     http-parser-js: "npm:>=0.5.1"
     safe-buffer: "npm:>=5.1.0"
     websocket-extensions: "npm:>=0.2.0"
-  checksum: 10c0/94f00a56b0ec9bd42c774df12b896e28d1de4d4320b31d746b72bc271b66bf639fbeada7a393910a25f9c609339ab9067d75d80c4d7a23607d102be1c9d1d6fc
+  checksum: 10c0/24b57fa872a27aa6fa961a835fa957a95e5b03fce9b092f36fba926a3d1dfb108c0e64cd45b151600861256939f153c06257e6ce94d852e323729032353c31f1
   languageName: node
   linkType: hard
 
-"websocket-driver@npm:^0.7.4":
-  version: 0.7.5
-  resolution: "websocket-driver@npm:0.7.5"
-  dependencies:
-    http-parser-js: "npm:>=0.5.1"
-    safe-buffer: "npm:>=5.1.0"
-    websocket-extensions: "npm:>=0.1.1"
-  checksum: 10c0/843a3c9f529ce07f2721829f70f62986247525ab22625e857b69da13dc90967bacfe57b85e196801b565cd797e309ddd5b06fa8435732e34e8a8ab6201d7abed
-  languageName: node
-  linkType: hard
-
-"websocket-extensions@npm:>=0.1.1, websocket-extensions@npm:>=0.2.0":
+"websocket-extensions@npm:>=0.2.0":
   version: 0.2.0
   resolution: "websocket-extensions@npm:0.2.0"
   checksum: 10c0/f82a2bc6111e9ada2c6337be8ef7a5464d1239fb443bd472b8d951e6202aacc58356162fced989468a1f1eacd4b744b9a3b03acb4bbce0c6039e62578f27e2b6
@@ -19006,9 +19082,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ws@npm:8.21.3":
-  version: 8.21.3
-  resolution: "ws@npm:8.21.3"
+"ws@npm:^8.23.0":
+  version: 8.23.1
+  resolution: "ws@npm:8.23.1"
   peerDependencies:
     bufferutil: ^4.0.1
     utf-8-validate: ">=5.0.2"
@@ -19017,22 +19093,7 @@ __metadata:
       optional: true
     utf-8-validate:
       optional: true
-  checksum: 10c0/7b28dc2863ea0e2cece68d142a3eee90361021b73f750431e6d8076bb7dede5fdfdb75b3d29534b62f411261147b76b1bc80fb5cc63ab0aabd467280e85b22e0
-  languageName: node
-  linkType: hard
-
-"ws@npm:^8.18.0":
-  version: 8.23.0
-  resolution: "ws@npm:8.23.0"
-  peerDependencies:
-    bufferutil: ^4.0.1
-    utf-8-validate: ">=5.0.2"
-  peerDependenciesMeta:
-    bufferutil:
-      optional: true
-    utf-8-validate:
-      optional: true
-  checksum: 10c0/1de9b70701c03cdb1b22abd17a1488dc6d22b4dc36a8c32b173d955356ea3634e78aea8ec734a78201dbb34f5a402d9603df32ef267bd477228cd54ae158e2f8
+  checksum: 10c0/32af99bf5f81d55a76446de997d4335e4a2597f2d70ed6e1955fad2df397f48ed076ccc26595980890b71da68e72bfa87f7a99f7a8d2e8f65f2a998ea32b8c68
   languageName: node
   linkType: hard
 

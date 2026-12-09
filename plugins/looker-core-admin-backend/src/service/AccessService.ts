@@ -1,0 +1,1025 @@
+import type { LoggerService } from '@backstage/backend-plugin-api';
+import { isGcpCoreError } from '@gcp-backstage/backstage-plugin-gcp-core-common';
+import { isAuditAfterWriteError } from '@gcp-backstage/backstage-plugin-gcp-core-node';
+import {
+  approversFor,
+  computeQueuePositions,
+  decideRequest,
+  isAllowedUserEmail,
+  normalizeEmail,
+  planPromotions,
+  planReplacement,
+  seatAvailability,
+  type CreateRequestBody,
+  type LookerCoreAdminConfig,
+  type ManagedGroup,
+  type ReplacementBody,
+  type SeatState,
+  type TierPolicy,
+} from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
+import type { LookerStore, StoredRequest } from '../database/LookerStore';
+import type { MembershipWriter } from './membershipWriter';
+
+/** HTTP status of each refusal code (spec §5.2 error envelope); any other code is a 409. */
+const STATUS: Record<string, number> = {
+  UNKNOWN_GROUP: 404,
+  NOT_FOUND: 404,
+  REASON_REQUIRED: 400,
+  SAME_USER: 400,
+  NOT_AN_APPROVER: 403,
+  NOT_ALLOWED: 403,
+  USER_DOMAIN_NOT_ALLOWED: 403,
+  UPSTREAM_UNAVAILABLE: 503,
+};
+
+/**
+ * A refused access operation: `code` is the policy reason (e.g. `DUPLICATE_REQUEST`), `status` its HTTP status.
+ * The message never carries a token or a directory payload.
+ *
+ * @public
+ */
+export class AccessError extends Error {
+  readonly name = 'AccessError';
+  readonly status: number;
+  constructor(readonly code: string, message?: string) {
+    super(message ?? code);
+    this.status = STATUS[code] ?? 409;
+  }
+}
+
+/**
+ * What the directory says about an account. Three outcomes, never two: `inactive` comes only from a successful
+ * lookup that names the account; a failed lookup or an account the directory does not know is `unknown`, which
+ * never leads to a destructive action (here: the operation is refused as retryable, `UPSTREAM_UNAVAILABLE`).
+ *
+ * @public
+ */
+export type DirectoryActivity = 'active' | 'inactive' | 'unknown';
+
+/** @public */
+export interface AccessServiceOptions {
+  store: LookerStore;
+  writer: MembershipWriter;
+  config: LookerCoreAdminConfig;
+  activityOf: (email: string) => Promise<DirectoryActivity>;
+  logger: LoggerService;
+  now?: () => Date;
+}
+
+/** @public */
+export interface ActorContext {
+  /** Holds `looker.admin.manage` (decided by the router through the permission framework). */
+  isAdmin: boolean;
+}
+
+/** Statuses of a request that is still open on its group (blocks a duplicate). */
+const OPEN = ['pending_approval', 'queued', 'approved'] as const;
+
+type Locked = { tx: LookerStore; group: ManagedGroup; tier: TierPolicy };
+
+/**
+ * The access workflow of spec §3.3–§3.4 and §4.1: requests, approvals, the FIFO waitlist, self-revocation and
+ * replacements.
+ *
+ * Concurrency: every transaction that reads or changes seats, the queue or a request status holds the group's and
+ * then the tier's advisory locks (the tier cap spans groups), so seat counts are read and changed one decision at a
+ * time. Audit rows are written in the same transaction as the change they record.
+ *
+ * Cloud Identity writes go through the membership writer (shadow mode, audit) outside the transactions, between a
+ * locked re-validation and a locked completion. A write that is skipped (shadow mode), fails, or cannot be checked
+ * (directory unavailable) leaves the request `approved`: an approved grant keeps its seat reserved, and
+ * `retryApproved()` re-validates and finishes it. A replacement completes in two steps: the incoming user is seated,
+ * then the outgoing user's removal is an approved `revoke` request of its own, retried until it is written; if the
+ * outgoing user's seat was freed during the incoming `add`, the replacement is rejected and the `add` undone instead.
+ * A removal Cloud Identity refuses for good (`INVALID_REQUEST`) is never retried: that `revoke` (the outgoing user's
+ * removal or the undo of an `add`) ends `failed` and releases its seat like any refused revoke; the replacement keeps
+ * its own outcome, and no `looker.replacement.remove_failed` or `undo_failed` row is written (nothing is retried).
+ *
+ * @public
+ */
+export class AccessService {
+  private readonly now: () => Date;
+
+  constructor(private readonly o: AccessServiceOptions) {
+    this.now = o.now ?? (() => new Date());
+  }
+
+  // --- Requests ---
+
+  async createRequest(
+    actorEmail: string,
+    body: CreateRequestBody,
+    ctx: ActorContext = { isAdmin: false },
+  ): Promise<StoredRequest> {
+    const actor = normalizeEmail(actorEmail);
+    const target = normalizeEmail(body.targetEmail ?? actor);
+    if (body.requestType === 'revoke') {
+      return this.createRevoke(actor, target, body, ctx);
+    }
+    await this.assertAccountMayHoldSeat(target);
+    const { created, promoted } = await this.o.store.transaction(async tx => {
+      const { group, tier } = await this.lockedGroup(tx, body.groupId);
+      // Seats freed since the last decision go to the head of the queue before any new request.
+      const promotedFirst = tier
+        ? await this.promoteInTx(tx, tier, `system:queue`)
+        : [];
+      const state = tier ? await this.seatState(tx, tier) : undefined;
+      const seats = group ? await tx.listSeats({ groupId: group.id }) : [];
+      const open = group
+        ? await tx.listRequests({ statuses: OPEN, groupIds: [group.id] })
+        : [];
+      const isManager =
+        !!group?.managerEmail && normalizeEmail(group.managerEmail) === actor;
+      const decision = decideRequest({
+        targetEmail: target,
+        requesterEmail: actor,
+        group,
+        tier,
+        preApprovedDomains: this.o.config.governance.preApprovedDomains,
+        defaultApprovers: this.o.config.governance.defaultApprovers,
+        groupMembers: seats.map(s => s.userEmail),
+        openRequestTargets: open
+          .filter(r => r.requestType !== 'revoke')
+          .map(r => r.targetEmail),
+        seatAvailable:
+          !!group && !!state && seatAvailability(state, group.id).available,
+        requesterMayActForOthers: isManager || ctx.isAdmin,
+      });
+      if (decision.outcome === 'refuse') throw new AccessError(decision.reason);
+      const at = this.iso();
+      let status: StoredRequest['status'] = 'pending_approval';
+      if (decision.outcome === 'provision') status = 'approved';
+      else if (decision.outcome === 'queue') status = 'queued';
+      const request = await tx.insertRequest({
+        requestType: 'grant',
+        requesterEmail: actor,
+        targetEmail: target,
+        groupId: group!.id,
+        justification: body.justification,
+        ticketRef: body.ticketRef,
+        status,
+        createdAt: at,
+        ...(status === 'approved' ? { decidedAt: at } : {}),
+        ...(status === 'queued' ? { queuedAt: at } : {}),
+      });
+      if (status === 'queued') await this.renumberQueue(tx, tier!);
+      await this.auditRequest(tx, 'create', actor, request);
+      return { created: request, promoted: promotedFirst };
+    });
+    await this.completeAll(promoted, 'system:queue');
+    if (created.status === 'approved') await this.complete(created, actor);
+    return this.reload(created.id);
+  }
+
+  async approve(
+    id: string,
+    actorEmail: string,
+    body: { comment?: string },
+    ctx: ActorContext,
+  ): Promise<StoredRequest> {
+    const actor = normalizeEmail(actorEmail);
+    const { decided, promoted } = await this.o.store.transaction(async tx => {
+      const { group, tier } = await this.decidable(tx, id, actor, ctx);
+      const promotedFirst = await this.promoteInTx(tx, tier, 'system:queue');
+      const state = await this.seatState(tx, tier);
+      const free = seatAvailability(state, group.id).available;
+      const at = this.iso();
+      const r = await tx.transitionRequest(id, ['pending_approval'], {
+        status: free ? 'approved' : 'queued',
+        approverEmail: actor,
+        decisionReason: body.comment,
+        decidedAt: at,
+        ...(free ? {} : { queuedAt: at }),
+      });
+      if (!free) await this.renumberQueue(tx, tier);
+      await this.auditRequest(tx, 'approve', actor, r, body.comment);
+      return { decided: r, promoted: promotedFirst };
+    });
+    await this.completeAll(promoted, 'system:queue');
+    if (decided.status === 'approved') await this.complete(decided, actor);
+    return this.reload(id);
+  }
+
+  async reject(
+    id: string,
+    actorEmail: string,
+    reason: string,
+    ctx: ActorContext,
+  ): Promise<StoredRequest> {
+    const actor = normalizeEmail(actorEmail);
+    const why = reason.trim();
+    if (!why)
+      throw new AccessError('REASON_REQUIRED', 'A rejection needs a reason');
+    return this.o.store.transaction(async tx => {
+      await this.decidable(tx, id, actor, ctx);
+      const r = await tx.transitionRequest(id, ['pending_approval'], {
+        status: 'rejected',
+        approverEmail: actor,
+        decisionReason: why,
+        decidedAt: this.iso(),
+      });
+      await this.auditRequest(tx, 'reject', actor, r, why);
+      return r;
+    });
+  }
+
+  // --- Replacement (spec §4.1 replace-user) ---
+
+  async replace(
+    actorEmail: string,
+    body: ReplacementBody,
+    ctx: ActorContext,
+  ): Promise<StoredRequest> {
+    const actor = normalizeEmail(actorEmail);
+    const incoming = normalizeEmail(body.incomingUserEmail);
+    const outgoing = normalizeEmail(body.outgoingUserEmail);
+    if (
+      !isAllowedUserEmail(
+        incoming,
+        this.o.config.governance.allowedUserEmailDomains,
+      )
+    ) {
+      throw new AccessError(
+        'USER_DOMAIN_NOT_ALLOWED',
+        'This account is outside the allowed e-mail domains',
+      );
+    }
+    // Directory call outside the locks.
+    const activity = await this.accountActivity(incoming);
+    const created = await this.o.store.transaction(async tx => {
+      const { group } = await this.lockedGroup(tx, body.groupId);
+      if (!group) throw new AccessError('UNKNOWN_GROUP');
+      const seats = await tx.listSeats({ groupId: group.id });
+      const plan = planReplacement({
+        requesterEmail: actor,
+        requesterIsAdmin: ctx.isAdmin,
+        group,
+        groupMembers: seats.map(s => s.userEmail),
+        outgoingEmail: outgoing,
+        incomingEmail: incoming,
+        incomingActive: activity !== 'inactive',
+      });
+      if (!plan.ok) throw new AccessError(plan.reason);
+      // Only now: a non-manager learns nothing about the directory.
+      if (activity === 'unknown') throw directoryUnavailable();
+      // Idempotence: one open operation per user and group.
+      const open = await tx.listRequests({
+        statuses: OPEN,
+        groupIds: [group.id],
+      });
+      if (
+        open.some(
+          r =>
+            [r.targetEmail, r.replacedEmail].includes(incoming) ||
+            [r.targetEmail, r.replacedEmail].includes(outgoing),
+        )
+      ) {
+        throw new AccessError('DUPLICATE_REQUEST');
+      }
+      const at = this.iso();
+      const r = await tx.insertRequest({
+        requestType: 'replace',
+        requesterEmail: actor,
+        targetEmail: incoming,
+        replacedEmail: outgoing,
+        groupId: group.id,
+        justification: body.reason,
+        ticketRef: body.ticketRef,
+        status: 'approved',
+        createdAt: at,
+        decidedAt: at,
+      });
+      await this.auditRequest(tx, 'create', actor, r, body.reason);
+      return r;
+    });
+    await this.complete(created, actor);
+    return this.reload(created.id);
+  }
+
+  // --- Jobs ---
+
+  /**
+   * Re-validates and finishes every `approved` request whose Cloud Identity write did not happen (shadow mode turned
+   * off, an upstream failure, the directory unavailable). One failing request does not stop the others. Returns the
+   * ids that left `approved`.
+   */
+  async retryApproved(actor = 'system:retry'): Promise<string[]> {
+    const done: string[] = [];
+    for (const r of await this.o.store.listRequests({
+      statuses: ['approved'],
+    })) {
+      try {
+        const after = await this.complete(r, actor);
+        if (after.status !== 'approved') done.push(r.id);
+      } catch (e) {
+        this.o.logger.warn(
+          `Retry of request ${r.id} failed (${errorName(
+            e,
+          )}); it stays approved`,
+        );
+      }
+    }
+    return done;
+  }
+
+  /** Promotes the queued requests of a tier that now have a seat (FIFO, spec §3.4), then provisions them. */
+  async promoteQueued(
+    tierId: string,
+    actor = 'system:queue',
+  ): Promise<string[]> {
+    const tier = this.o.config.tiers[tierId];
+    if (!tier) return [];
+    const promoted = await this.o.store.transaction(async tx => {
+      await tx.lockTier(tier.id);
+      return this.promoteInTx(tx, tier, actor);
+    });
+    await this.completeAll(promoted, actor);
+    return promoted.map(r => r.id);
+  }
+
+  // --- Internals: decisions ---
+
+  private async createRevoke(
+    actor: string,
+    target: string,
+    body: CreateRequestBody,
+    ctx: ActorContext,
+  ): Promise<StoredRequest> {
+    const created = await this.o.store.transaction(async tx => {
+      const { group } = await this.lockedGroup(tx, body.groupId);
+      if (!group) throw new AccessError('UNKNOWN_GROUP');
+      const isManager =
+        !!group.managerEmail && normalizeEmail(group.managerEmail) === actor;
+      if (target !== actor && !ctx.isAdmin && !isManager) {
+        throw new AccessError(
+          'NOT_ALLOWED',
+          'Only the user, the group manager or an admin may revoke a seat',
+        );
+      }
+      if (!(await tx.getSeat(group.id, target)))
+        throw new AccessError('NOT_A_MEMBER');
+      const pending = await tx.listRequests({
+        statuses: ['approved'],
+        groupIds: [group.id],
+        targetEmail: target,
+      });
+      if (pending.some(r => r.requestType === 'revoke'))
+        throw new AccessError('DUPLICATE_REQUEST');
+      const r = await this.insertRevoke(tx, {
+        actor,
+        target,
+        groupId: group.id,
+        justification: body.justification,
+        ticketRef: body.ticketRef,
+      });
+      return r;
+    });
+    await this.complete(created, actor);
+    return this.reload(created.id);
+  }
+
+  private async insertRevoke(
+    tx: LookerStore,
+    r: {
+      actor: string;
+      target: string;
+      groupId: string;
+      justification?: string;
+      ticketRef?: string;
+    },
+  ): Promise<StoredRequest> {
+    const at = this.iso();
+    const created = await tx.insertRequest({
+      requestType: 'revoke',
+      requesterEmail: r.actor,
+      targetEmail: r.target,
+      groupId: r.groupId,
+      justification: r.justification,
+      ticketRef: r.ticketRef,
+      status: 'approved',
+      createdAt: at,
+      decidedAt: at,
+    });
+    await this.auditRequest(tx, 'create', r.actor, created);
+    return created;
+  }
+
+  /** Loads a request for a decision, under its locks: it must exist, be pending, and the actor must be eligible. */
+  private async decidable(
+    tx: LookerStore,
+    id: string,
+    actor: string,
+    ctx: ActorContext,
+  ): Promise<{
+    request: StoredRequest;
+    group: ManagedGroup;
+    tier: TierPolicy;
+  }> {
+    const first = await tx.getRequest(id);
+    if (!first) throw new AccessError('NOT_FOUND', 'Unknown request');
+    const { group, tier } = await this.lockedGroup(tx, first.groupId);
+    if (!group || !tier) throw new AccessError('UNKNOWN_GROUP');
+    const request = (await tx.getRequest(id))!;
+    // No self-approval, whatever the actor's role.
+    const self =
+      actor === request.requesterEmail || actor === request.targetEmail;
+    const eligible =
+      ctx.isAdmin ||
+      approversFor({
+        group,
+        tier,
+        defaultApprovers: this.o.config.governance.defaultApprovers,
+        requesterEmail: request.requesterEmail,
+        targetEmail: request.targetEmail,
+      }).includes(actor);
+    if (self || !eligible) {
+      throw new AccessError(
+        'NOT_AN_APPROVER',
+        'You may not decide this request',
+      );
+    }
+    if (request.status !== 'pending_approval') {
+      throw new AccessError('NOT_PENDING', `The request is ${request.status}`);
+    }
+    // A group removed from configuration takes no new seat.
+    if (!group.active) throw new AccessError('GROUP_INACTIVE');
+    return { request, group, tier };
+  }
+
+  // --- Internals: completion (Cloud Identity writes) ---
+
+  private async completeAll(requests: StoredRequest[], actor: string) {
+    for (const r of requests) {
+      try {
+        await this.complete(r, actor);
+      } catch (e) {
+        this.o.logger.warn(
+          `Request ${r.id} could not be completed now (${errorName(
+            e,
+          )}); it stays approved for a retry`,
+        );
+      }
+    }
+  }
+
+  /** Finishes an approved request: re-validates it under the locks, writes to Cloud Identity, records the result. */
+  private complete(r: StoredRequest, actor: string): Promise<StoredRequest> {
+    if (r.requestType === 'revoke') return this.completeRevoke(r, actor);
+    if (r.requestType === 'replace') return this.completeReplacement(r, actor);
+    return this.completeGrant(r, actor);
+  }
+
+  private async completeGrant(
+    request: StoredRequest,
+    actor: string,
+  ): Promise<StoredRequest> {
+    const activity = await this.accountActivity(request.targetEmail);
+    const check = await this.locked(
+      request.groupId,
+      async ({ tx, group, tier }) => {
+        const r = await tx.getRequest(request.id);
+        if (r?.status !== 'approved') return { done: r ?? request };
+        // A group removed from configuration takes no new seat, whatever the directory says.
+        if (!group.active) {
+          return { done: await this.rejectBySystem(tx, r, 'GROUP_INACTIVE') };
+        }
+        if (activity === 'unknown') return { done: r }; // retried later, never decided on a guess
+        if (activity === 'inactive') {
+          const rejected = await this.rejectBySystem(tx, r, 'TARGET_INACTIVE');
+          return {
+            done: rejected,
+            promoted: await this.promoteInTx(tx, tier, actor),
+          };
+        }
+        if (await tx.getSeat(r.groupId, r.targetEmail)) {
+          // Already seated (written by an earlier attempt or seen by a sync): finish without a second write.
+          return { done: await this.markProvisioned(tx, r, actor) };
+        }
+        return { write: r };
+      },
+    );
+    if (!check.write) {
+      await this.completeAll(check.promoted ?? [], actor);
+      return check.done!;
+    }
+    const added = await this.write('add', request, request.targetEmail, actor);
+    if (added === 'refused') return this.failBySystem(request, actor);
+    if (added === 'retry') return request;
+    return this.locked(request.groupId, async ({ tx }) => {
+      const r = await tx.getRequest(request.id);
+      if (r?.status !== 'approved') return r ?? request;
+      await this.seat(tx, r, r.targetEmail);
+      return this.markProvisioned(tx, r, actor);
+    });
+  }
+
+  private async completeRevoke(
+    request: StoredRequest,
+    actor: string,
+  ): Promise<StoredRequest> {
+    const check = await this.locked(request.groupId, async ({ tx }) => {
+      const r = await tx.getRequest(request.id);
+      if (r?.status !== 'approved') return { done: r ?? request };
+      return { write: r };
+    });
+    if (!check.write) return check.done!;
+    const removed = await this.write(
+      'remove',
+      request,
+      request.targetEmail,
+      actor,
+    );
+    if (removed === 'refused') return this.failBySystem(request, actor);
+    if (removed === 'retry') return request;
+    const { done, promoted } = await this.locked(
+      request.groupId,
+      async ({ tx, tier }) => {
+        const r = await tx.getRequest(request.id);
+        if (r?.status !== 'approved')
+          return { done: r ?? request, promoted: [] };
+        const seat = await tx.getSeat(r.groupId, r.targetEmail);
+        if (seat) await tx.updateMembership(seat.id, { status: 'reclaimed' });
+        const revoked = await tx.transitionRequest(r.id, ['approved'], {
+          status: 'revoked',
+        });
+        await this.auditRequest(tx, 'revoke', actor, revoked);
+        // The freed seat goes to the head of the queue in the same transaction (spec §3.4).
+        return {
+          done: revoked,
+          promoted: await this.promoteInTx(tx, tier, actor),
+        };
+      },
+    );
+    await this.completeAll(promoted, 'system:queue');
+    return done;
+  }
+
+  /**
+   * Adds the incoming user first, then removes the outgoing one: the team never loses the seat. The plan is
+   * re-validated under the locks before the Cloud Identity `add` and again after it, before the incoming user is
+   * seated: the outgoing user must still hold the seat, so the seat count never grows. If the seat was freed during
+   * the `add` (the outgoing user revoked, and the queue may already have taken the seat), the replacement is rejected
+   * by the system and the `add` is undone through a `revoke` request of the incoming user, retried until written.
+   */
+  private async completeReplacement(
+    request: StoredRequest,
+    actor: string,
+  ): Promise<StoredRequest> {
+    const incoming = request.targetEmail;
+    const outgoing = request.replacedEmail!;
+    const activity = await this.accountActivity(incoming);
+    if (activity === 'unknown') return request;
+    const check = await this.locked(request.groupId, async ({ tx, group }) => {
+      const r = await tx.getRequest(request.id);
+      if (r?.status !== 'approved') return { done: r ?? request };
+      if (await tx.getSeat(r.groupId, incoming)) return { added: r };
+      const seats = await tx.listSeats({ groupId: r.groupId });
+      const plan = planReplacement({
+        requesterEmail: r.requesterEmail,
+        requesterIsAdmin: true, // authorised when the request was accepted
+        group,
+        groupMembers: seats.map(s => s.userEmail),
+        outgoingEmail: outgoing,
+        incomingEmail: incoming,
+        incomingActive: activity === 'active',
+      });
+      if (!plan.ok)
+        return { done: await this.rejectBySystem(tx, r, plan.reason) };
+      return { write: r };
+    });
+    if (check.done) return check.done;
+    if (check.write) {
+      const added = await this.write('add', request, incoming, actor);
+      if (added === 'refused') return this.failBySystem(request, actor);
+      if (added === 'retry') return request;
+    }
+    const { done, removal, undo } = await this.locked(
+      request.groupId,
+      async ({ tx, group }) => {
+        const r = await tx.getRequest(request.id);
+        if (r?.status !== 'approved') return { done: r ?? request };
+        if (!(await tx.getSeat(r.groupId, incoming))) {
+          // Re-plan after the add: a seat freed meanwhile may already be someone else's.
+          const seats = await tx.listSeats({ groupId: r.groupId });
+          const plan = planReplacement({
+            requesterEmail: r.requesterEmail,
+            requesterIsAdmin: true,
+            group,
+            groupMembers: seats.map(s => s.userEmail),
+            outgoingEmail: outgoing,
+            incomingEmail: incoming,
+            incomingActive: true, // checked before the add
+          });
+          if (!plan.ok) {
+            const rejected = await this.rejectBySystem(tx, r, plan.reason);
+            const undoAdd = check.write
+              ? await this.insertRevoke(tx, {
+                  actor,
+                  target: incoming,
+                  groupId: r.groupId,
+                  justification: `Undo of replacement ${r.id} (${plan.reason})`,
+                  ticketRef: r.ticketRef,
+                })
+              : undefined;
+            return { done: rejected, undo: undoAdd };
+          }
+        }
+        await this.seat(tx, r, incoming);
+        const provisioned = await this.markProvisioned(tx, r, actor);
+        // The outgoing user's removal is its own request, retried until written.
+        const pending = await tx.listRequests({
+          statuses: ['approved'],
+          groupIds: [r.groupId],
+          targetEmail: outgoing,
+        });
+        const existing = pending.find(p => p.requestType === 'revoke');
+        const rev =
+          existing ??
+          (await this.insertRevoke(tx, {
+            actor,
+            target: outgoing,
+            groupId: r.groupId,
+            justification: `Replaced through request ${r.id}`,
+            ticketRef: r.ticketRef,
+          }));
+        return { done: provisioned, removal: rev };
+      },
+    );
+    if (undo) {
+      const after = await this.completeRevoke(undo, actor);
+      if (after.status === 'approved') {
+        this.o.logger.warn(
+          `Replacement ${request.id}: the incoming user is not removed yet; request ${undo.id} retries it`,
+        );
+        await this.o.store.appendAudit({
+          actor,
+          action: 'looker.replacement.undo_failed',
+          target: incoming,
+          reason: request.justification,
+          ticketRef: request.ticketRef,
+          dryRun: false,
+          details: {
+            groupId: request.groupId,
+            requestId: request.id,
+            removalRequestId: undo.id,
+          },
+        });
+      }
+    }
+    if (removal) {
+      const after = await this.completeRevoke(removal, actor);
+      if (after.status === 'approved') {
+        this.o.logger.warn(
+          `Replacement ${request.id}: the outgoing user is not removed yet; request ${removal.id} retries it`,
+        );
+        await this.o.store.appendAudit({
+          actor,
+          action: 'looker.replacement.remove_failed',
+          target: outgoing,
+          reason: request.justification,
+          ticketRef: request.ticketRef,
+          dryRun: false,
+          details: {
+            groupId: request.groupId,
+            requestId: request.id,
+            removalRequestId: removal.id,
+          },
+        });
+      }
+    }
+    return done;
+  }
+
+  private async markProvisioned(
+    tx: LookerStore,
+    r: StoredRequest,
+    actor: string,
+  ): Promise<StoredRequest> {
+    const done = await tx.transitionRequest(r.id, ['approved'], {
+      status: 'provisioned',
+      provisionedAt: this.iso(),
+    });
+    await this.auditRequest(tx, 'provision', actor, done);
+    return done;
+  }
+
+  /** Closes an approved request that can no longer be carried out, with the reason, and audits it. */
+  private async rejectBySystem(
+    tx: LookerStore,
+    r: StoredRequest,
+    reason: string,
+  ): Promise<StoredRequest> {
+    const rejected = await tx.transitionRequest(r.id, ['approved'], {
+      status: 'rejected',
+      decisionReason: reason,
+      decidedAt: this.iso(),
+    });
+    await this.auditRequest(
+      tx,
+      'reject',
+      'system:revalidation',
+      rejected,
+      reason,
+    );
+    return rejected;
+  }
+
+  /**
+   * Closes an approved request whose Cloud Identity write was refused for good (`TARGET_REFUSED`), audits it once,
+   * logs it, and gives the seat freed to the head of the queue in the same transaction (spec §3.4). A grant or
+   * replacement frees the seat it reserved. A revoke releases the seat it targeted too (operator decision of
+   * 2026-12-09, `docs/DECISIONS.md` › `looker.email-format`), although the account may still be in the group: the
+   * warning says to remove it by hand, and the seat count does not match the group until then. A request that already
+   * left `approved` meanwhile is left as it is, with nothing logged or audited.
+   */
+  private async failBySystem(
+    request: StoredRequest,
+    actor: string,
+  ): Promise<StoredRequest> {
+    const { done, promoted, changed } = await this.locked(
+      request.groupId,
+      async ({ tx, tier }) => {
+        const r = await tx.getRequest(request.id);
+        if (r?.status !== 'approved')
+          return { done: r ?? request, promoted: [], changed: false };
+        if (r.requestType === 'revoke') {
+          const seat = await tx.getSeat(r.groupId, r.targetEmail);
+          if (seat)
+            await tx.updateMembership(seat.id, { status: 'reclaimed' });
+        }
+        const failed = await tx.transitionRequest(r.id, ['approved'], {
+          status: 'failed',
+          decisionReason: 'TARGET_REFUSED',
+          decidedAt: this.iso(),
+        });
+        await this.auditRequest(
+          tx,
+          'fail',
+          'system:write',
+          failed,
+          'TARGET_REFUSED',
+        );
+        return {
+          done: failed,
+          promoted: await this.promoteInTx(tx, tier, actor),
+          changed: true,
+        };
+      },
+    );
+    if (changed) {
+      this.o.logger.warn(
+        `Request ${request.id}: Cloud Identity refused the ${
+          request.requestType
+        } for good (INVALID_REQUEST); request failed, ${
+          request.requestType === 'revoke'
+            ? 'seat released; the account may still be in the group: remove it by hand'
+            : 'seat released'
+        }`,
+      );
+    }
+    await this.completeAll(promoted, 'system:queue');
+    return done;
+  }
+
+  /**
+   * One Cloud Identity write: `executed`; `retry` when skipped (shadow mode) or failed for now (the writer audited
+   * the failure, the request stays approved); `refused` when gcp-core refused the request itself
+   * (`INVALID_REQUEST`: checked before any call, so a retry can never succeed).
+   */
+  private async write(
+    kind: 'add' | 'remove',
+    request: StoredRequest,
+    email: string,
+    actor: string,
+  ): Promise<'executed' | 'retry' | 'refused'> {
+    try {
+      const op = {
+        groupId: request.groupId,
+        email,
+        actor,
+        reason: request.justification,
+        ticketRef: request.ticketRef,
+        details: { requestId: request.id },
+      };
+      const r = await (kind === 'add'
+        ? this.o.writer.add(op)
+        : this.o.writer.remove(op));
+      return r.executed ? 'executed' : 'retry';
+    } catch (e) {
+      if (isAuditAfterWriteError(e)) {
+        // gcp-core: the write happened, only its audit row was not stored. Never retried (it would write twice).
+        this.o.logger.error(
+          `Request ${request.id}: Cloud Identity ${kind} write done, audit row lost; the request goes on`,
+        );
+        return 'executed';
+      }
+      if (isGcpCoreError(e) && e.code === 'INVALID_REQUEST') return 'refused';
+      this.o.logger.warn(
+        `Request ${request.id}: Cloud Identity ${kind} failed (${errorName(
+          e,
+        )}); it stays approved for a retry`,
+      );
+      return 'retry';
+    }
+  }
+
+  // --- Internals: state ---
+
+  /** Runs `fn` in a transaction holding the group's then the tier's lock. */
+  private locked<R>(
+    groupId: string,
+    fn: (l: Locked) => Promise<R>,
+  ): Promise<R> {
+    return this.o.store.transaction(async tx => {
+      const { group, tier } = await this.lockedGroup(tx, groupId);
+      if (!group || !tier) throw new AccessError('UNKNOWN_GROUP');
+      return fn({ tx, group, tier });
+    });
+  }
+
+  /** The group and its tier, with their locks taken (group, then tier) when they exist. */
+  private async lockedGroup(tx: LookerStore, groupId: string) {
+    const group = await tx.getGroup(groupId);
+    const tier = group ? this.o.config.tiers[group.roleTier] : undefined;
+    if (group) await tx.lockGroup(group.id);
+    if (tier) await tx.lockTier(tier.id);
+    return { group, tier };
+  }
+
+  /**
+   * Seats of a tier for the queue engine, read under the tier lock (every writer of seats and request statuses
+   * holds it, so the reads are consistent): held seats plus approved grants not yet written, which keep their seat
+   * reserved.
+   */
+  private async seatState(
+    tx: LookerStore,
+    tier: TierPolicy,
+  ): Promise<SeatState> {
+    const groups = (await tx.listGroups({ activeOnly: true })).filter(
+      g => g.roleTier === tier.id,
+    );
+    const groupIds = groups.map(g => g.id);
+    const seats = groupIds.length
+      ? (await tx.listSeats({})).filter(s => groupIds.includes(s.groupId))
+      : [];
+    const requests = groupIds.length
+      ? await tx.listRequests({ statuses: ['approved', 'queued'], groupIds })
+      : [];
+    return {
+      groups: groups.map(g => ({
+        id: g.id,
+        tierId: g.roleTier,
+        seatCap: g.seatCap,
+      })),
+      tierCaps: { [tier.id]: tier.globalSeatCap },
+      activeSeats: [
+        ...seats,
+        ...requests.filter(
+          r => r.status === 'approved' && r.requestType === 'grant',
+        ),
+      ].map(s => ({ groupId: s.groupId })),
+      queue: requests
+        .filter(r => r.status === 'queued')
+        .map(r => ({
+          requestId: r.id,
+          groupId: r.groupId,
+          createdAt: r.createdAt,
+          ...(r.queuedAt ? { queuedAt: r.queuedAt } : {}),
+        })),
+    };
+  }
+
+  /** Promotes, inside the caller's locked transaction, the queued requests that have a seat now. */
+  private async promoteInTx(
+    tx: LookerStore,
+    tier: TierPolicy,
+    actor: string,
+  ): Promise<StoredRequest[]> {
+    const ids = planPromotions(await this.seatState(tx, tier));
+    const out: StoredRequest[] = [];
+    for (const id of ids) {
+      const r = await tx.transitionRequest(id, ['queued'], {
+        status: 'approved',
+        queuePosition: null,
+        decidedAt: this.iso(),
+      });
+      await this.auditRequest(tx, 'promote', actor, r);
+      out.push(r);
+    }
+    if (out.length) await this.renumberQueue(tx, tier);
+    return out;
+  }
+
+  /** Rewrites the queue position of every queued request of the tier (1-based per group, FIFO). */
+  private async renumberQueue(tx: LookerStore, tier: TierPolicy) {
+    const { queue } = await this.seatState(tx, tier);
+    const positions = computeQueuePositions(queue);
+    for (const q of queue) {
+      await tx.transitionRequest(q.requestId, ['queued'], {
+        queuePosition: positions[q.requestId],
+      });
+    }
+  }
+
+  /** Records the seat of `email` for a request, unless one is already held (a sync may have recorded it). */
+  private async seat(tx: LookerStore, request: StoredRequest, email: string) {
+    if (await tx.getSeat(request.groupId, email)) return;
+    const group = await tx.getGroup(request.groupId);
+    await tx.insertMembership({
+      userEmail: email,
+      groupId: request.groupId,
+      requestId: request.id,
+      effectiveTier: group?.roleTier,
+      source: 'portal',
+      provisionedAt: this.iso(),
+      status: 'active',
+    });
+  }
+
+  // --- Internals: accounts ---
+
+  /** Refuses a seat for an account outside the allowed e-mail domains, inactive, or that the directory cannot confirm. */
+  private async assertAccountMayHoldSeat(email: string) {
+    if (
+      !isAllowedUserEmail(
+        email,
+        this.o.config.governance.allowedUserEmailDomains,
+      )
+    ) {
+      throw new AccessError(
+        'USER_DOMAIN_NOT_ALLOWED',
+        'This account is outside the allowed e-mail domains',
+      );
+    }
+    const activity = await this.accountActivity(email);
+    if (activity === 'inactive') {
+      throw new AccessError(
+        'TARGET_INACTIVE',
+        'The directory reports this account as inactive',
+      );
+    }
+    if (activity === 'unknown') throw directoryUnavailable();
+  }
+
+  /** Directory activity, with the domain rule applied first: an account outside the domains is never active. */
+  private async accountActivity(email: string): Promise<DirectoryActivity> {
+    if (
+      !isAllowedUserEmail(
+        email,
+        this.o.config.governance.allowedUserEmailDomains,
+      )
+    ) {
+      return 'inactive';
+    }
+    try {
+      return await this.o.activityOf(email);
+    } catch (e) {
+      this.o.logger.warn(`Directory lookup failed (${errorName(e)})`);
+      return 'unknown';
+    }
+  }
+
+  private async auditRequest(
+    tx: LookerStore,
+    verb: string,
+    actor: string,
+    r: StoredRequest,
+    reason?: string,
+  ) {
+    await tx.appendAudit({
+      actor,
+      action: `looker.request.${verb}`,
+      target: r.targetEmail,
+      reason: reason ?? r.justification,
+      ticketRef: r.ticketRef,
+      dryRun: false,
+      details: {
+        groupId: r.groupId,
+        requestId: r.id,
+        requestType: r.requestType,
+        status: r.status,
+        ...(r.replacedEmail ? { replacedEmail: r.replacedEmail } : {}),
+      },
+    });
+  }
+
+  private async reload(id: string): Promise<StoredRequest> {
+    return (await this.o.store.getRequest(id))!;
+  }
+
+  private iso() {
+    return this.now().toISOString();
+  }
+}
+
+function directoryUnavailable() {
+  return new AccessError(
+    'UPSTREAM_UNAVAILABLE',
+    'The directory could not confirm this account; try again later',
+  );
+}
+
+/** The class name of an error, never its message (it may echo an upstream payload). */
+function errorName(e: unknown): string {
+  return e instanceof Error ? e.name : 'unknown error';
+}

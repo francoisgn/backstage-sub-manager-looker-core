@@ -25,8 +25,10 @@ Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become 
 - List the instances and their projects (one `environments[]` entry each): id, display name, project, HTTPS URL.
 - Authentication method of each instance: Google OAuth, Workforce Identity Federation or SAML/OIDC. Group
   mirroring is documented for Google OAuth ([docs/iam-permissions.md](docs/iam-permissions.md)).
-- **Stop and ask** if an instance does not use Google OAuth: the group-driven model may not apply (ADR 0002, open
-  question 3).
+- Only Google OAuth instances are supported in v1: each environment declares `authentication: google-oauth`, and any
+  other value (Workforce Identity Federation, SAML/OIDC) stops the backend at start. Only direct group memberships
+  are mirrored (nested groups are out of scope). **Stop and ask** if an instance does not use Google OAuth: it cannot
+  be managed by this version.
 
 ### 1.2 Google Groups
 
@@ -44,6 +46,8 @@ Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become 
 
 - How teams and domains are modelled (`Group`, `Domain`); where to put the `looker-core.io/managed-groups` or
   `looker-core.io/domain` annotations (`templates/catalog-entities.example.yaml`).
+- Every `User` entity needs `spec.profile.email`: the plugin identifies the signed-in user by that e-mail (through
+  `gcp-core`), and a user without one cannot use the API. **Stop and ask** if users are not ingested with their e-mail.
 
 ### 1.5 CI platform
 
@@ -54,7 +58,39 @@ Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become 
 - Copy the `lookerCoreAdmin` section of `templates/app-config.example.yaml` into your app-config, keep
   `shadowMode: true` and `providers.*.mode: simulated` first, then switch each provider on as its access exists.
 - Secrets only through environment variables (`${LOOKER_API_CLIENT_ID}`, `${LOOKER_API_CLIENT_SECRET}`).
-- **Stop and ask** for unit costs (contract prices) and approvers.
+- **Stop and ask** for unit costs (contract prices), approvers, and whether group managers may approve each tier
+  (`managerCanApprove`; off by default for Developer seats). A requester never approves their own request.
+- **Stop and ask** for the e-mail domains whose accounts may receive a seat (`governance.allowedUserEmailDomains`,
+  e.g. your company domains); leave it empty only if the directory alone should decide. A request for someone else
+  goes to the approvers, even on a pre-approved group, unless the group manager or an admin files it.
+- Every e-mail of the section (approvers, group and manager addresses) must be one gcp-core's Cloud Identity client
+  accepts: the suite's e-mail format (gcp-core `isValidEmail`: no quoted local part, no `!#$&*/=?^{|}~`, at most 64
+  characters before the `@`, starting and ending with a letter, digit or `_`) and no apostrophe, quote or backslash
+  (the client puts the address in a CEL string); any other value stops the backend at start. The API refuses a
+  request target in another format with `400 INVALID_REQUEST`. A Cloud Identity write that gcp-core still refuses for
+  good (`INVALID_REQUEST`, e.g. an address stored before the stricter format) ends the request as `failed` (reason
+  `TARGET_REFUSED`, audited once as `looker.request.fail`, logged as a warning) instead of retrying it for ever, and
+  releases its seat to the head of the queue in the same transaction. A refused add releases the seat it reserved. A
+  refused removal (revoke) releases the seat too, but the account may still be in the group: remove the member from
+  the group by hand (the warning names the request); until then the seat count no longer matches the group. In a
+  replacement, a refused removal of the outgoing user (or a refused undo of the incoming `add`) ends that removal
+  request the same way; the replacement keeps its own outcome.
+- Tiers: the example ships the three official user types; Conversational Analytics is not one, so a
+  `conversational_analytics` tier, if you want it, is your own tier with `licenceTier` set to the licence it counts
+  against.
+- With `providers.lookerApi.mode: live`, set `providers.lookerApi.activityQuery` (System Activity view and the four
+  fields of your instance): the defaults are the simulator's names and the backend refuses them live. **Stop and
+  ask** for these names if nobody has checked them on the instance. If the API user cannot read role permission sets,
+  set `roleTierFallback` (Looker role name -> `developer`, `standard` or `viewer`).
+- Leaving shadow mode needs real providers, checked at start: `shadowMode: false` with
+  `providers.cloudIdentity.mode: simulated`, or with `google` while `gcpCore.clients.mode` is `simulated`, stops the
+  backend; so does `providers.directory.mode` `catalog` or `gcp-core` without the matching `gcpCore.directory.mode`,
+  and a `simulated` directory with live writes, in every environment. Switch `providers.cloudIdentity.mode`,
+  `providers.directory.mode` and the `gcpCore` modes together, then `shadowMode`.
+- With `providers.directory.mode: gcp-core` and gcp-core's `http` directory, list your directory's leaver values in
+  gcp-core's `inactiveValues` (gcp-core `HOW_TO_INTEGRATE.md`): a status in neither list is `unknown`, never
+  `inactive`, so a request for that account is refused as "directory unavailable" and an approved grant waits instead
+  of being rejected as `TARGET_INACTIVE`.
 
 ## Phase 3. IAM and Looker API access
 
@@ -73,7 +109,15 @@ Register `templates/scaffolder/*/template.yaml` as catalog locations, and set `s
 
 ## Phase 6. Verify
 
-- `GET /api/looker-core-admin/v1/health` answers `{ "status": "ok" }`.
+- The backend starts and logs `lookerCoreAdmin: <n> environment(s), shadow mode on`. An invalid section stops the
+  start: each problem is logged as `<key path>: <message>` (never the value), for example
+  `lookerCoreAdmin.environments[0].lookerBaseUrl: must be an absolute HTTPS URL`. A missing section only logs a warning.
+- `GET /api/looker-core-admin/v1/health` answers `{ "status": "ok" }`. If the plugin's database migrations fail, the
+  backend still starts, logs `lookerCoreAdmin: database migrations failed (<error class>)`, health answers `503`
+  `{ "status": "degraded" }` and every write route answers `503`: fix the database (PostgreSQL, rights to create
+  tables) and restart.
+- Grant the Backstage permissions of [docs/iam-permissions.md](docs/iam-permissions.md#backstage-permissions) in your
+  permission policy, then call `GET /api/looker-core-admin/v1/me` signed in: it returns your e-mail.
 - In shadow mode, compare the seat counts, drift findings and idle lists with Looker's Users page; only then set
   `shadowMode: false`.
 

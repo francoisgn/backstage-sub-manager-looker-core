@@ -37,8 +37,14 @@ export interface Config {
       name?: string;
       /** Google Cloud project that holds the instance (IAM drift check). */
       gcpProjectId?: string;
-      /** HTTPS base URL of the instance, without `/api`. Placeholder domains are refused in production. */
+      /** HTTPS origin of the instance (no path, query or credentials). Placeholder domains are refused in production. */
       lookerBaseUrl: string;
+      /**
+       * How users sign in to the instance. Required: only `google-oauth` is supported in v1, the method whose Google
+       * Groups mirroring is documented; any other value (Workforce Identity Federation, SAML, OIDC) is refused at
+       * start. Typed as a string so the plugin can explain the refusal.
+       */
+      authentication?: string;
       /** Per-environment shadow mode; overrides the global value only towards more safety when the global is true. */
       shadowMode?: boolean;
       /** Looker API 4.0 credentials of a read-only API user (spec §4.2, docs/iam-permissions.md). */
@@ -61,12 +67,25 @@ export interface Config {
       [tierId: string]: {
         /** Display name. */
         displayName?: string;
+        /**
+         * Looker licence tier this tier is counted and priced as. Defaults to the tier id for `developer`, `standard`
+         * and `viewer`; required for any other tier id (ADR 0002).
+         */
+        licenceTier?: 'developer' | 'standard' | 'viewer';
         /** Monthly unit cost used for cost estimates only (FinOps chargeback); no currency conversion. */
         monthlyUnitCost?: number;
         /** Optional global seat cap of the tier, across all managed groups. */
         globalSeatCap?: number;
-        /** Whether a grant of this tier needs a business approver (unless the group is pre-approved). */
+        /**
+         * Whether a grant of this tier needs an approver even when the group is pre-approved. Default: true for the
+         * Developer licence tier, false otherwise.
+         */
         requireApproval?: boolean;
+        /**
+         * Whether the group manager may approve requests of this tier, in addition to the default approvers.
+         * Default: false for the Developer licence tier, true otherwise. A requester never approves their own request.
+         */
+        managerCanApprove?: boolean;
         /** Notice-before-reclaim policy (spec §4.3). Absent: no inactivity reclamation for this tier. */
         inactivityPolicy?: {
           /** Days after provisioning during which a user is never warned. */
@@ -83,10 +102,21 @@ export interface Config {
 
     /** Approval policy and registry of managed groups. */
     governance?: {
-      /** Business approvers used when a request needs approval. */
+      /**
+       * Business approvers used when a request needs approval. Every e-mail of this section (approvers, `groupEmail`,
+       * `managerEmail`) has the suite's format (gcp-core `isValidEmail`) without a quote, the addresses gcp-core's
+       * Cloud Identity client accepts; any other value stops the start.
+       */
       defaultApprovers?: string[];
       /** Domains whose requests are pre-approved for tiers that allow it. */
       preApprovedDomains?: string[];
+      /**
+       * E-mail domains of the accounts that may receive a seat (exact match, e.g. `example.com`). Empty or absent:
+       * any domain; the directory check (active account) applies in every case.
+       */
+      allowedUserEmailDomains?: string[];
+      /** Minimum length of a request justification (spec §4.1: mandatory). Default 1, at most 2000. */
+      minJustificationLength?: number;
       /** Role-scoped Google Groups managed by the plugin. */
       managedGroups?: Array<{
         env: string;
@@ -99,6 +129,14 @@ export interface Config {
         preApproved?: boolean;
         seatCap?: number;
       }>;
+    };
+
+    /**
+     * Licence tier of a Looker role by its name (case-insensitive), for a read-only API user that cannot read role
+     * permission sets. Raises the tier the permissions give, never lowers it.
+     */
+    roleTierFallback?: {
+      [roleName: string]: 'developer' | 'standard' | 'viewer';
     };
 
     /** Schedules of the lifecycle jobs (cron, UTC). */
@@ -118,9 +156,22 @@ export interface Config {
       lookerApi?: {
         /** `live` or `simulated`. `mock` is accepted as an alias of `simulated`. */
         mode?: 'live' | 'simulated' | 'mock';
+        /**
+         * The `system__activity` query of the activity job. Defaults to the simulator's names; required with `live`,
+         * since the Explore and field names of a real instance are not documented.
+         */
+        activityQuery?: {
+          view?: string;
+          fields?: {
+            email?: string;
+            lastLoginAt?: string;
+            lastQueryAt?: string;
+            queries30d?: string;
+          };
+        };
       };
       directory?: {
-        /** `catalog`, `gcp-core` (DirectoryProvider of gcp-core) or `simulated`. */
+        /** `catalog`, `gcp-core` (DirectoryProvider of gcp-core) or `simulated` (refused with shadowMode off). */
         mode?: 'catalog' | 'gcp-core' | 'simulated' | 'mock';
       };
     };

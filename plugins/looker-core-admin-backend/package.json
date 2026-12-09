@@ -1,5 +1,5 @@
 {
-  "name": "@belayline/backstage-plugin-looker-core-admin-backend",
+  "name": "@gcp-backstage/backstage-plugin-looker-core-admin-backend",
   "version": "0.0.0",
   "license": "Apache-2.0",
   "private": true,
@@ -14,7 +14,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/francoisgn/backstage-sub-manager-looker-core",
+    "url": "https://github.com/gcp-backstage-plugins/backstage-looker-core-admin",
     "directory": "plugins/looker-core-admin-backend"
   },
   "publishConfig": {
@@ -24,10 +24,10 @@
     "role": "backend-plugin",
     "pluginId": "looker-core-admin",
     "pluginPackages": [
-      "@belayline/backstage-plugin-looker-core-admin",
-      "@belayline/backstage-plugin-looker-core-admin-backend",
-      "@belayline/backstage-plugin-looker-core-admin-common",
-      "@belayline/backstage-plugin-scaffolder-backend-module-looker-core-admin"
+      "@gcp-backstage/backstage-plugin-looker-core-admin",
+      "@gcp-backstage/backstage-plugin-looker-core-admin-backend",
+      "@gcp-backstage/backstage-plugin-looker-core-admin-common",
+      "@gcp-backstage/backstage-plugin-scaffolder-backend-module-looker-core-admin"
     ]
   },
   "scripts": {
@@ -38,7 +38,11 @@
   },
   "dependencies": {
     "@backstage/backend-plugin-api": "^1.12.0",
-    "@belayline/backstage-plugin-looker-core-admin-common": "workspace:^",
+    "@backstage/plugin-catalog-node": "^3.0.0",
+    "@backstage/plugin-permission-common": "^0.9.13",
+    "@gcp-backstage/backstage-plugin-gcp-core-common": "git+https://github.com/gcp-backstage-plugins/backstage-gcp-core.git#workspace=@gcp-backstage/backstage-plugin-gcp-core-common&commit=11f268df943379947565c88b15c3d6d88d757a22",
+    "@gcp-backstage/backstage-plugin-gcp-core-node": "git+https://github.com/gcp-backstage-plugins/backstage-gcp-core.git#workspace=@gcp-backstage/backstage-plugin-gcp-core-node&commit=11f268df943379947565c88b15c3d6d88d757a22",
+    "@gcp-backstage/backstage-plugin-looker-core-admin-common": "workspace:^",
     "express": "^4.22.1",
     "knex": "^3.1.0",
     "zod": "^4.6.7"

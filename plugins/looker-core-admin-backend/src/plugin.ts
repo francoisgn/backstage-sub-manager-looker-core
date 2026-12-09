@@ -2,12 +2,28 @@ import {
   coreServices,
   createBackendPlugin,
 } from '@backstage/backend-plugin-api';
+import { catalogServiceRef } from '@backstage/plugin-catalog-node';
+import {
+  createSimulatedCloudIdentityGroupsClient,
+  createUserIdentityResolver,
+  gcpCoreServiceRef,
+  type CloudIdentityGroupsClient,
+  type GcpCoreService,
+} from '@gcp-backstage/backstage-plugin-gcp-core-node';
 import {
   LOOKER_CORE_ADMIN_CONFIG_ROOT,
   LOOKER_CORE_ADMIN_PLUGIN_ID,
   lookerCoreAdminPermissions,
-} from '@belayline/backstage-plugin-looker-core-admin-common';
+  readLookerCoreAdminConfig,
+  type LookerCoreAdminConfig,
+} from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
 import { Router } from 'express';
+import { createLookerAuditLog } from './database/auditLog';
+import { LookerStore } from './database/LookerStore';
+import { migrateLatest } from './database/migrations';
+import { AccessService, type DirectoryActivity } from './service/AccessService';
+import { createMembershipWriter } from './service/membershipWriter';
+import { createRouter, type HealthStatus } from './service/router';
 
 /**
  * Backend plugin of looker-core-admin (New Backend System). Routes live under `/api/looker-core-admin/v1`
@@ -21,28 +37,202 @@ export const lookerCoreAdminPlugin = createBackendPlugin({
     env.registerInit({
       deps: {
         httpRouter: coreServices.httpRouter,
+        httpAuth: coreServices.httpAuth,
+        auth: coreServices.auth,
+        userInfo: coreServices.userInfo,
+        permissions: coreServices.permissions,
         config: coreServices.rootConfig,
         logger: coreServices.logger,
+        database: coreServices.database,
         permissionsRegistry: coreServices.permissionsRegistry,
+        catalog: catalogServiceRef,
+        gcpCore: gcpCoreServiceRef,
       },
-      async init({ httpRouter, config, logger, permissionsRegistry }) {
+      async init(deps) {
+        const { httpRouter, config, logger, permissionsRegistry } = deps;
         permissionsRegistry.addPermissions(lookerCoreAdminPermissions);
-        if (!config.has(LOOKER_CORE_ADMIN_CONFIG_ROOT)) {
-          logger.warn(
-            `${LOOKER_CORE_ADMIN_CONFIG_ROOT} is not configured: the plugin starts and serves only GET /v1/health`,
-          );
-        }
-
-        const router = Router();
-        router.get('/v1/health', (_req, res) => {
-          res.json({ status: 'ok' });
-        });
-        httpRouter.use(router);
+        const result = readLookerCoreAdminConfig(
+          config.getOptional(LOOKER_CORE_ADMIN_CONFIG_ROOT),
+          { production: process.env.NODE_ENV === 'production' },
+        );
         httpRouter.addAuthPolicy({
           path: '/v1/health',
           allow: 'unauthenticated',
         });
+        if (!result.configured) {
+          logger.warn(
+            `${LOOKER_CORE_ADMIN_CONFIG_ROOT} is not configured: the plugin starts and serves only GET /v1/health`,
+          );
+          const router = Router();
+          router.get('/v1/health', (_req, res) => {
+            res.json({ status: 'ok' });
+          });
+          httpRouter.use(router);
+          return;
+        }
+        result.warnings.forEach(w => logger.warn(w));
+        // Issues carry a key path and a message, never the configured value (no secret in logs).
+        result.issues.forEach(i => logger.error(`${i.path}: ${i.message}`));
+        if (!result.config || result.issues.length > 0) {
+          throw new Error(
+            `Invalid ${LOOKER_CORE_ADMIN_CONFIG_ROOT} configuration: ${result.issues
+              .map(i => i.path)
+              .join(', ')}`,
+          );
+        }
+        const cfg = result.config;
+        logger.info(
+          `${LOOKER_CORE_ADMIN_CONFIG_ROOT}: ${
+            cfg.environments.length
+          } environment(s), shadow mode ${cfg.shadowMode ? 'on' : 'off'}`,
+        );
+
+        const problems = providerProblems(cfg, deps.gcpCore);
+        problems.forEach(p => logger.error(p));
+        if (problems.length > 0) {
+          throw new Error(
+            `Invalid ${LOOKER_CORE_ADMIN_CONFIG_ROOT} provider configuration (see the errors above)`,
+          );
+        }
+
+        const knex = await deps.database.getClient();
+        const store = new LookerStore(knex);
+        let health: HealthStatus = 'ok';
+        try {
+          await migrateLatest(knex);
+          await store.syncManagedGroups(cfg.governance.managedGroups);
+        } catch (e) {
+          // The plugin still starts: health says degraded and the write routes answer 503.
+          health = 'degraded';
+          logger.error(
+            `${LOOKER_CORE_ADMIN_CONFIG_ROOT}: database migrations failed (${errorName(
+              e,
+            )}); health is degraded and writes are refused`,
+          );
+        }
+
+        const audit = createLookerAuditLog(knex);
+        const writer = createMembershipWriter({
+          groupsClient: groupsClientFor(cfg, deps.gcpCore),
+          audit,
+          logger,
+          shadowModeFor: envId =>
+            cfg.environments.find(e => e.id === envId)?.shadowMode ?? true,
+          getGroup: id => store.getGroup(id),
+        });
+        const service = new AccessService({
+          store,
+          writer,
+          config: cfg,
+          activityOf: activityFor(cfg, deps.gcpCore),
+          logger,
+        });
+        const identity = createUserIdentityResolver({
+          userInfo: deps.userInfo,
+          catalog: deps.catalog,
+          auth: deps.auth,
+        });
+        httpRouter.use(
+          await createRouter({
+            httpAuth: deps.httpAuth,
+            permissions: deps.permissions,
+            identity: {
+              emailOf: async credentials =>
+                (
+                  await identity.resolve(credentials)
+                ).email,
+            },
+            logger,
+            config: cfg,
+            store,
+            audit,
+            service,
+            knex,
+            health: () => health,
+          }),
+        );
       },
     });
   },
 });
+
+/**
+ * Cloud Identity client: gcp-core's (real Google client or its simulated twin, per `gcpCore.clients.mode`) when
+ * `providers.cloudIdentity.mode` is `google`; a local simulator seeded with the managed groups otherwise.
+ */
+function groupsClientFor(
+  cfg: LookerCoreAdminConfig,
+  gcpCore: GcpCoreService,
+): CloudIdentityGroupsClient {
+  if (cfg.providers.cloudIdentity === 'google') {
+    return gcpCore.clients.cloudIdentityGroups;
+  }
+  return createSimulatedCloudIdentityGroupsClient(
+    Object.fromEntries(
+      cfg.governance.managedGroups.map(g => [g.groupEmail, []]),
+    ),
+  );
+}
+
+/**
+ * Directory activity of an account (`AccessService` decides what each outcome allows): gcp-core's directory
+ * provider (`gcpCore.directory.mode`) unless `providers.directory.mode` is `simulated` (everyone active, refused with
+ * live writes by the config reader, in every environment). An account the directory does not know, or names without a
+ * status it can map, is `unknown`, never `inactive`; a lookup error propagates and the service treats it as `unknown`.
+ * Exported for tests.
+ */
+export function activityFor(
+  cfg: LookerCoreAdminConfig,
+  gcpCore: GcpCoreService,
+): (email: string) => Promise<DirectoryActivity> {
+  if (cfg.providers.directory === 'simulated') return async () => 'active';
+  return async (email: string) => {
+    const account = await gcpCore.directory.getAccount(email);
+    if (!account) return 'unknown';
+    // gcp-core's tri-state, passed through: a named account whose status the directory cannot map stays `unknown`.
+    return account.activity;
+  };
+}
+
+/**
+ * Start-time checks that need gcp-core's settings: live writes through gcp-core's Cloud Identity client must not hit
+ * its simulator, and a non-simulated directory provider must not silently read gcp-core's simulated directory.
+ * Each problem stops the start, naming the keys (never a value).
+ */
+export function providerProblems(
+  cfg: LookerCoreAdminConfig,
+  gcpCore: Pick<GcpCoreService, 'settings'>,
+): string[] {
+  const problems: string[] = [];
+  const live = cfg.environments.some(e => !e.shadowMode);
+  if (
+    live &&
+    cfg.providers.cloudIdentity === 'google' &&
+    gcpCore.settings.clientsMode === 'simulated'
+  ) {
+    problems.push(
+      `${LOOKER_CORE_ADMIN_CONFIG_ROOT}.providers.cloudIdentity.mode is google with shadowMode off, but gcpCore.clients.mode is simulated: no write would reach Cloud Identity`,
+    );
+  }
+  if (
+    cfg.providers.directory === 'catalog' &&
+    gcpCore.settings.directoryMode !== 'catalog'
+  ) {
+    problems.push(
+      `${LOOKER_CORE_ADMIN_CONFIG_ROOT}.providers.directory.mode is catalog, but gcpCore.directory.mode is ${gcpCore.settings.directoryMode}: set gcpCore.directory.mode to catalog`,
+    );
+  }
+  if (
+    cfg.providers.directory === 'gcp-core' &&
+    gcpCore.settings.directoryMode === 'simulated'
+  ) {
+    problems.push(
+      `${LOOKER_CORE_ADMIN_CONFIG_ROOT}.providers.directory.mode is gcp-core, but gcpCore.directory.mode is simulated: every real account would be unknown`,
+    );
+  }
+  return problems;
+}
+
+function errorName(e: unknown): string {
+  return e instanceof Error ? e.name : 'unknown error';
+}

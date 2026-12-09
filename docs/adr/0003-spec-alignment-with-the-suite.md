@@ -1,7 +1,7 @@
 # 0003 — Specification aligned with the suite: shadow mode, PostgreSQL 16, `/v1`, simulators, licence tiers
 
-**Status:** Proposed — 2026-12-06 (agent); operator decision pending (`docs/DECISIONS.md` › Proposed, issue
-labelled `status: needs-decision`)
+**Status:** Accepted — 2026-12-06 (operator, session of 2026-12-06; `docs/DECISIONS.md` › `spec.suite-alignment`,
+issue #29); `dryRun` stays a deprecated alias of `shadowMode`
 
 ## Context
 

@@ -1,0 +1,336 @@
+/**
+ * REST contract of `/api/looker-core-admin/v1` (SUITE.md §5: Zod on every payload, error envelope
+ * `{ error: { code, message, details? } }`).
+ *
+ * Request bodies are strict: an unknown field is refused, so a typo never passes silently. Response
+ * schemas are loose: a client built against this version keeps parsing the answers of a later
+ * server that added fields (persistence rule, CONVENTIONS.md).
+ */
+import { z } from 'zod';
+import {
+  isSuiteEmail,
+  normalizeEmail,
+  type RequestStatus,
+} from '../model/types';
+import { LOOKER_CORE_ADMIN_DEFAULTS } from '../config/readConfig';
+
+/** An e-mail read from an answer or a filter: tolerant, so rows stored before a stricter format still parse. */
+const email = z
+  .string()
+  .transform(normalizeEmail)
+  .pipe(z.email({ message: 'Invalid e-mail address' }));
+
+/**
+ * An e-mail a request body asks the plugin to write to Cloud Identity: one gcp-core's Cloud Identity client accepts
+ * (`isSuiteEmail`: the suite's format, gcp-core `isValidEmail`, SUITE.md §5 "Identity", without a quote). Refused
+ * here with a 400, so an address that write would refuse never takes a seat. An IAM prefix (`user:`), which `isValidEmail`
+ * strips before it checks, is refused: the value is stored as given.
+ */
+const requestEmail = z
+  .string()
+  .transform(normalizeEmail)
+  .refine(isSuiteEmail, { message: 'Invalid e-mail address' });
+
+const nonBlank = (max: number) =>
+  z.string().trim().min(1, { message: 'Required' }).max(max);
+
+/** @public */
+export const requestTypeSchema = z.enum(['grant', 'revoke']);
+
+/**
+ * Body of `POST /v1/requests` with the configured minimum justification length (spec §4.1: the business
+ * justification is mandatory; `lookerCoreAdmin.governance.minJustificationLength`, default 1).
+ * `targetEmail` defaults to the signed-in user server-side.
+ *
+ * @public
+ */
+export function createRequestBodySchemaWith(minJustificationLength: number) {
+  return z.strictObject({
+    requestType: requestTypeSchema,
+    groupId: nonBlank(320),
+    targetEmail: requestEmail.optional(),
+    justification: z
+      .string()
+      .trim()
+      .min(minJustificationLength, {
+        message:
+          minJustificationLength <= 1
+            ? 'Required'
+            : `At least ${minJustificationLength} characters`,
+      })
+      .max(2000),
+    ticketRef: nonBlank(200).optional(),
+  });
+}
+
+/** Body of `POST /v1/requests` with the default minimum (a non-blank justification). @public */
+export const createRequestBodySchema = createRequestBodySchemaWith(
+  LOOKER_CORE_ADMIN_DEFAULTS.minJustificationLength,
+);
+/** @public */
+export type CreateRequestBody = z.infer<typeof createRequestBodySchema>;
+
+/** Body of `POST /v1/requests/{id}/approve`. @public */
+export const approveRequestBodySchema = z.strictObject({
+  comment: nonBlank(2000).optional(),
+});
+/** @public */
+export type ApproveRequestBody = z.infer<typeof approveRequestBodySchema>;
+
+/** Body of `POST /v1/requests/{id}/reject`: a reason is required. @public */
+export const rejectRequestBodySchema = z.strictObject({
+  reason: nonBlank(2000),
+});
+/** @public */
+export type RejectRequestBody = z.infer<typeof rejectRequestBodySchema>;
+
+/** Body of `POST /v1/replacements` (spec §4.1 `looker-core:access:replace-user`, §5.2). @public */
+export const replacementBodySchema = z
+  .strictObject({
+    groupId: nonBlank(320),
+    outgoingUserEmail: requestEmail,
+    incomingUserEmail: requestEmail,
+    reason: nonBlank(2000),
+    ticketRef: nonBlank(200).optional(),
+  })
+  .refine(b => b.outgoingUserEmail !== b.incomingUserEmail, {
+    message: 'The incoming user must differ from the outgoing user',
+    path: ['incomingUserEmail'],
+  });
+/** @public */
+export type ReplacementBody = z.infer<typeof replacementBodySchema>;
+
+/** Query of `GET /v1/groups` (spec §5.2 filters). @public */
+export const listGroupsQuerySchema = z.strictObject({
+  env: nonBlank(64).optional(),
+  domain: nonBlank(200).optional(),
+  catalogEntityRef: nonBlank(400).optional(),
+});
+/** @public */
+export type ListGroupsQuery = z.infer<typeof listGroupsQuerySchema>;
+
+/** Every request status (`RequestStatus`), the one list the filter and the response schema share. */
+const knownRequestStatuses = [
+  'pending_approval',
+  'queued',
+  'approved',
+  'rejected',
+  'provisioned',
+  'revoked',
+  'failed',
+] as const satisfies readonly RequestStatus[];
+// A status added to `RequestStatus` but not here fails to compile.
+const allRequestStatusesListed: Exclude<
+  RequestStatus,
+  (typeof knownRequestStatuses)[number]
+> extends never
+  ? true
+  : never = true;
+void allRequestStatusesListed;
+
+/** Query of `GET /v1/requests`: the caller's own, those of groups they manage, or all (admins). @public */
+export const listRequestsQuerySchema = z.strictObject({
+  scope: z.enum(['mine', 'managed', 'all']).optional(),
+  status: z.enum(knownRequestStatuses).optional(),
+});
+/** @public */
+export type ListRequestsQuery = z.infer<typeof listRequestsQuerySchema>;
+
+const isoDate = z.iso.datetime({
+  offset: true,
+  message: 'Must be an ISO 8601 date-time',
+});
+const pageInt = (max: number) => z.coerce.number().int().min(0).max(max);
+
+/** Query of `GET /v1/audit` (spec §4.4: actor, target, action, group, date range; paginated). @public */
+export const auditQuerySchema = z.strictObject({
+  actor: email.optional(),
+  target: email.optional(),
+  action: nonBlank(128).optional(),
+  groupId: nonBlank(400).optional(),
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+  limit: pageInt(1000).optional(),
+  offset: pageInt(1_000_000).optional(),
+});
+/** @public */
+export type AuditQuery = z.infer<typeof auditQuerySchema>;
+
+/** Query of `GET /v1/reporting/export.csv` (SUITE.md §5 CSV: `;` or `,`). @public */
+export const exportQuerySchema = z.strictObject({
+  delimiter: z.enum([';', ',']).optional(),
+});
+/** @public */
+export type ExportQuery = z.infer<typeof exportQuerySchema>;
+
+/** An access request as returned by the API (tolerant). @public */
+export const accessRequestSchema = z.looseObject({
+  id: z.string(),
+  requestType: z.string(),
+  requesterEmail: email,
+  targetEmail: email,
+  groupId: z.string(),
+  justification: z.string().optional(),
+  // A later server may add a status: keep it as a string rather than fail the whole page.
+  status: z.union([z.enum(knownRequestStatuses), z.string()]),
+  queuePosition: z.number().int().positive().nullish(),
+  createdAt: z.string(),
+  decidedAt: z.string().nullish(),
+  decidedBy: z.string().nullish(),
+  reason: z.string().nullish(),
+});
+/** @public */
+export type AccessRequestDto = z.infer<typeof accessRequestSchema>;
+
+/** A managed group as returned by the API. @public */
+export const managedGroupSchema = z.looseObject({
+  id: z.string(),
+  env: z.string(),
+  domain: z.string(),
+  costCenter: z.string().optional(),
+  catalogEntityRef: z.string().optional(),
+  roleTier: z.string(),
+  groupEmail: email,
+  managerEmail: email.optional(),
+  preApproved: z.boolean(),
+  seatCap: z.number().int().nullish(),
+  active: z.boolean(),
+});
+
+/** A seat as returned by the API. @public */
+export const seatSchema = z.looseObject({
+  id: z.string(),
+  groupId: z.string(),
+  userEmail: email,
+  status: z.string(),
+  provisionedAt: z.string(),
+  lastLoginAt: z.string().nullish(),
+  idleDays: z.number().nullish(),
+});
+
+/** `GET /v1/health` (public). @public */
+export const healthResponseSchema = z.looseObject({
+  status: z.union([z.enum(['ok', 'degraded']), z.string()]),
+});
+
+/** `GET /v1/me`: the caller's seats and requests with queue positions. @public */
+export const meResponseSchema = z.looseObject({
+  email,
+  seats: z.array(seatSchema),
+  requests: z.array(accessRequestSchema),
+});
+
+/** `GET /v1/groups`. @public */
+export const groupsResponseSchema = z.looseObject({
+  items: z.array(managedGroupSchema),
+});
+
+/** `GET /v1/requests`. @public */
+export const requestsResponseSchema = z.looseObject({
+  items: z.array(accessRequestSchema),
+});
+
+const seatRowSchema = z.looseObject({
+  key: z.string(),
+  seats: z.number(),
+  idleOver30: z.number(),
+  idleOver60: z.number(),
+  monthlyCost: z.number().nullable(),
+  annualCost: z.number().nullable(),
+  unpricedSeats: z.number(),
+});
+
+/** `GET /v1/reporting/summary` (the cost engine's `SeatSummary`). @public */
+export const reportingSummaryResponseSchema = z.looseObject({
+  byTier: z.array(
+    seatRowSchema.extend({
+      licenceTier: z.string(),
+      cap: z.number().nullable(),
+      utilisation: z.number().nullable(),
+    }),
+  ),
+  byDomain: z.array(seatRowSchema),
+  byCostCenter: z.array(seatRowSchema),
+  totals: seatRowSchema,
+});
+
+/** `GET /v1/drift`: open findings. @public */
+export const driftResponseSchema = z.looseObject({
+  items: z.array(
+    z.looseObject({
+      id: z.number(),
+      env: z.string(),
+      type: z.string(),
+      subjectEmail: email,
+      details: z.record(z.string(), z.unknown()),
+      firstSeenAt: z.string(),
+      lastSeenAt: z.string(),
+    }),
+  ),
+});
+
+/** `GET /v1/audit`: a page of the append-only log, newest first. @public */
+export const auditResponseSchema = z.looseObject({
+  items: z.array(
+    z.looseObject({
+      id: z.number(),
+      occurredAt: z.string(),
+      actor: z.string(),
+      action: z.string(),
+      target: z.string(),
+      reason: z.string().optional(),
+      ticketRef: z.string().optional(),
+      dryRun: z.boolean(),
+      details: z.record(z.string(), z.unknown()).optional(),
+    }),
+  ),
+  total: z.number().int(),
+});
+
+/** `POST /v1/admin/sync`: the job run started ("Run now", SUITE.md §5 Jobs). @public */
+export const syncResponseSchema = z.looseObject({ jobRunId: z.string() });
+
+/** One entry of `details` in the error envelope: a key path, never a submitted value. @public */
+export const errorDetailSchema = z.looseObject({
+  path: z.string(),
+  message: z.string(),
+});
+/** @public */
+export type ErrorDetail = z.infer<typeof errorDetailSchema>;
+
+/** Error envelope of the suite (SUITE.md §5). @public */
+export const errorEnvelopeSchema = z.looseObject({
+  error: z.looseObject({
+    code: z.string(),
+    message: z.string(),
+    details: z.array(errorDetailSchema).optional(),
+  }),
+});
+/** @public */
+export type ErrorEnvelope = z.infer<typeof errorEnvelopeSchema>;
+
+/** Builds the error envelope. @public */
+export function errorBody(
+  code: string,
+  message: string,
+  details?: ErrorDetail[],
+): ErrorEnvelope {
+  return details === undefined
+    ? { error: { code, message } }
+    : { error: { code, message, details } };
+}
+
+/**
+ * Turns a Zod error into envelope details: the dotted key path and the message only. The input
+ * value is never echoed, so a mistyped secret or e-mail does not land in a response or a log.
+ *
+ * @public
+ */
+export function zodErrorDetails(error: z.ZodError): ErrorDetail[] {
+  return error.issues.flatMap(issue => {
+    if (issue.code === 'unrecognized_keys') {
+      return [{ path: issue.path.join('.'), message: 'Unknown field' }];
+    }
+    return [{ path: issue.path.join('.'), message: issue.message }];
+  });
+}

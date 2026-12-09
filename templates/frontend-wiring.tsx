@@ -2,7 +2,7 @@
 
 // 1. New frontend system (packages/app/src/App.tsx): features are discovered or added explicitly.
 import { createApp } from '@backstage/frontend-defaults';
-import lookerCoreAdminPlugin from '@belayline/backstage-plugin-looker-core-admin';
+import lookerCoreAdminPlugin from '@gcp-backstage/backstage-plugin-looker-core-admin';
 
 export const app = createApp({
   features: [lookerCoreAdminPlugin],

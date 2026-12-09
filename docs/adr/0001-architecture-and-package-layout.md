@@ -5,8 +5,8 @@
 ## Context
 
 The product governs Looker (Google Cloud core) access and licences from Backstage (spec §1–§2). It is open source
-(Apache-2.0), generic, and must be installable by a coding agent in any company. It is one plugin of the Belayline GCP
-suite, whose contract ([SUITE.md](https://github.com/francoisgn/backstage-gcp-core-specs/blob/HEAD/docs/suite/SUITE.md))
+(Apache-2.0), generic, and must be installable by a coding agent in any company. It is one plugin of the GCP plugin suite
+for Backstage, whose contract ([SUITE.md](https://github.com/gcp-backstage-plugins/backstage-gcp-core/blob/HEAD/docs/suite/SUITE.md))
 fixes the npm scope, the package suffixes, the platform targets and the shared foundation `gcp-core`.
 
 Facts that constrain the layout (read 2026-12-06):
@@ -40,13 +40,13 @@ Option 2. The packages, with the suite names (SUITE.md §2):
 
 | Directory | Package | Role |
 |---|---|---|
-| `plugins/looker-core-admin` | `@belayline/backstage-plugin-looker-core-admin` | `frontend-plugin` (new frontend system, plus a legacy `createPlugin` export from the same components) |
-| `plugins/looker-core-admin-backend` | `@belayline/backstage-plugin-looker-core-admin-backend` | `backend-plugin`: REST `/api/looker-core-admin/v1`, Knex migrations, Looker API 4.0 client, jobs |
-| `plugins/looker-core-admin-common` | `@belayline/backstage-plugin-looker-core-admin-common` | `common-library`: Zod contracts, permissions, pure engines |
-| `plugins/scaffolder-backend-module-looker-core-admin` | `@belayline/backstage-plugin-scaffolder-backend-module-looker-core-admin` | `backend-plugin-module` of `scaffolder` |
+| `plugins/looker-core-admin` | `@gcp-backstage/backstage-plugin-looker-core-admin` | `frontend-plugin` (new frontend system, plus a legacy `createPlugin` export from the same components) |
+| `plugins/looker-core-admin-backend` | `@gcp-backstage/backstage-plugin-looker-core-admin-backend` | `backend-plugin`: REST `/api/looker-core-admin/v1`, Knex migrations, Looker API 4.0 client, jobs |
+| `plugins/looker-core-admin-common` | `@gcp-backstage/backstage-plugin-looker-core-admin-common` | `common-library`: Zod contracts, permissions, pure engines |
+| `plugins/scaffolder-backend-module-looker-core-admin` | `@gcp-backstage/backstage-plugin-scaffolder-backend-module-looker-core-admin` | `backend-plugin-module` of `scaffolder` |
 
 The spec names the module directory `scaffolder-backend-module-looker-core`; the suite rule
-`@belayline/backstage-plugin-scaffolder-backend-module-<id>` with id `looker-core-admin` wins, and the directory
+`@gcp-backstage/backstage-plugin-scaffolder-backend-module-<id>` with id `looker-core-admin` wins, and the directory
 follows the package name. The action ids keep the spec's `looker-core:` prefix.
 
 Import boundaries (lint, `scripts/eslint-import-boundary.cjs`): `-common` imports no backend, frontend or Node-only

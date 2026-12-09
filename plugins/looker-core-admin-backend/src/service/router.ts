@@ -1,0 +1,500 @@
+import type {
+  BackstageCredentials,
+  BackstageUserPrincipal,
+  HttpAuthService,
+  LoggerService,
+  PermissionsService,
+} from '@backstage/backend-plugin-api';
+import {
+  AuthorizeResult,
+  type BasicPermission,
+} from '@backstage/plugin-permission-common';
+import {
+  toCsvStream,
+  withAdvisoryLock,
+} from '@gcp-backstage/backstage-plugin-gcp-core-node';
+import {
+  approveRequestBodySchema,
+  auditQuerySchema,
+  createRequestBodySchemaWith,
+  errorBody,
+  exportQuerySchema,
+  listGroupsQuerySchema,
+  listRequestsQuerySchema,
+  lookerAdminManagePermission,
+  lookerAdminReadPermission,
+  lookerReportingReadPermission,
+  lookerRequestApprovePermission,
+  lookerRequestCreatePermission,
+  lookerRequestReadPermission,
+  lookerUserReplacePermission,
+  normalizeEmail,
+  rejectRequestBodySchema,
+  replacementBodySchema,
+  summariseSeats,
+  unitCostOf,
+  zodErrorDetails,
+  type LookerCoreAdminConfig,
+} from '@gcp-backstage/backstage-plugin-looker-core-admin-common';
+import express, {
+  type NextFunction,
+  type Request,
+  type Response,
+} from 'express';
+import type { Knex } from 'knex';
+import { z } from 'zod';
+import type { LookerAuditLog } from '../database/auditLog';
+import {
+  ConflictError,
+  type LookerStore,
+  type StoredRequest,
+} from '../database/LookerStore';
+import { AccessError, type AccessService } from './AccessService';
+
+/** Liveness of the plugin: `degraded` when its database could not be migrated (writes are refused). @public */
+export type HealthStatus = 'ok' | 'degraded';
+
+/** @public */
+export interface RouterOptions {
+  httpAuth: HttpAuthService;
+  permissions: PermissionsService;
+  /** Lowercased e-mail of a signed-in user (gcp-core `createUserIdentityResolver` in the plugin). */
+  identity: {
+    emailOf(
+      credentials: BackstageCredentials<BackstageUserPrincipal>,
+    ): Promise<string>;
+  };
+  logger: LoggerService;
+  config: LookerCoreAdminConfig;
+  store: LookerStore;
+  audit: LookerAuditLog;
+  service: AccessService;
+  knex: Knex;
+  health: () => HealthStatus;
+}
+
+/** A refusal with a suite error code (SUITE.md §5 envelope). */
+class HttpError extends Error {
+  constructor(readonly status: number, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+const SYNC_JOB = 'looker-sync';
+const idSchema = z.uuid();
+const driftQuerySchema = z.strictObject({
+  env: z.string().trim().min(1).max(64).optional(),
+});
+
+/** Column order of the CSV export, also used when there is no seat (header line only). */
+const emptyCsvRow = {
+  env: '',
+  domain: '',
+  costCenter: '',
+  groupEmail: '',
+  tier: '',
+  userEmail: '',
+  status: '',
+  provisionedAt: '',
+  lastLoginAt: '',
+  idleDays: '',
+  monthlyUnitCost: '',
+};
+
+type Handler = (req: Request, res: Response) => Promise<void>;
+const route =
+  (fn: Handler) => (req: Request, res: Response, next: NextFunction) =>
+    fn(req, res).catch(next);
+
+/**
+ * REST `/api/looker-core-admin/v1` (spec §5.2, SUITE.md §5): every route but `/v1/health` needs a signed-in user
+ * (401 otherwise) and, where the spec names one, its permission (403); bodies and queries are validated by the Zod
+ * contracts of `-common` (400 with key paths, never the submitted values); every failure is the suite envelope.
+ *
+ * @public
+ */
+export async function createRouter(o: RouterOptions): Promise<express.Router> {
+  const router = express.Router();
+  router.use(express.json({ limit: '64kb' }));
+  const createBody = createRequestBodySchemaWith(
+    o.config.governance.minJustificationLength,
+  );
+
+  const user = async (req: Request) => {
+    const credentials = await o.httpAuth.credentials(req, { allow: ['user'] });
+    return {
+      credentials,
+      email: normalizeEmail(await o.identity.emailOf(credentials)),
+    };
+  };
+  const allowed = async (
+    credentials: BackstageCredentials,
+    permission: BasicPermission,
+  ) => {
+    const [decision] = await o.permissions.authorize([{ permission }], {
+      credentials,
+    });
+    return decision.result === AuthorizeResult.ALLOW;
+  };
+  /** The signed-in user, after the permission check. */
+  const guard = async (req: Request, permission?: BasicPermission) => {
+    const u = await user(req);
+    if (permission && !(await allowed(u.credentials, permission))) {
+      throw new HttpError(
+        403,
+        'FORBIDDEN',
+        `Missing permission ${permission.name}`,
+      );
+    }
+    return u;
+  };
+  const writable = () => {
+    if (o.health() !== 'ok') {
+      throw new HttpError(
+        503,
+        'UPSTREAM_UNAVAILABLE',
+        'The plugin database is unavailable: writes are refused',
+      );
+    }
+  };
+  const isAdmin = (credentials: BackstageCredentials) =>
+    allowed(credentials, lookerAdminManagePermission);
+  const requestId = (req: Request) => {
+    const parsed = idSchema.safeParse(req.params.id);
+    if (!parsed.success)
+      throw new HttpError(404, 'NOT_FOUND', 'Unknown request');
+    return parsed.data;
+  };
+
+  router.get('/v1/health', (_req, res) => {
+    const status = o.health();
+    res.status(status === 'ok' ? 200 : 503).json({ status });
+  });
+
+  router.get(
+    '/v1/me',
+    route(async (req, res) => {
+      const { email } = await guard(req);
+      const [seats, requests] = await Promise.all([
+        o.store.listSeats({ userEmail: email }),
+        o.store.listRequests({ involving: email }),
+      ]);
+      res.json({ email, seats, requests: requests.map(toDto) });
+    }),
+  );
+
+  router.get(
+    '/v1/groups',
+    route(async (req, res) => {
+      await guard(req);
+      const q = listGroupsQuerySchema.parse(req.query);
+      res.json({ items: await o.store.listGroups({ ...q, activeOnly: true }) });
+    }),
+  );
+
+  router.get(
+    '/v1/requests',
+    route(async (req, res) => {
+      const { credentials, email } = await guard(
+        req,
+        lookerRequestReadPermission,
+      );
+      const q = listRequestsQuerySchema.parse(req.query);
+      const statuses = q.status ? [q.status] : undefined;
+      let items: StoredRequest[];
+      if (q.scope === 'all') {
+        if (!(await allowed(credentials, lookerAdminReadPermission))) {
+          throw new HttpError(
+            403,
+            'FORBIDDEN',
+            `Missing permission ${lookerAdminReadPermission.name}`,
+          );
+        }
+        items = await o.store.listRequests({ statuses });
+      } else if (q.scope === 'managed') {
+        // A default approver decides on every group; a manager on the groups they manage.
+        const approver = o.config.governance.defaultApprovers.includes(email);
+        const groups = await o.store.listGroups({});
+        const groupIds = groups
+          .filter(g => approver || g.managerEmail === email)
+          .map(g => g.id);
+        items = groupIds.length
+          ? await o.store.listRequests({ statuses, groupIds })
+          : [];
+      } else {
+        items = await o.store.listRequests({ statuses, involving: email });
+      }
+      res.json({ items: items.map(toDto) });
+    }),
+  );
+
+  router.post(
+    '/v1/requests',
+    route(async (req, res) => {
+      const { credentials, email } = await guard(
+        req,
+        lookerRequestCreatePermission,
+      );
+      writable();
+      const body = createBody.parse(req.body);
+      const created = await o.service.createRequest(email, body, {
+        isAdmin: await isAdmin(credentials),
+      });
+      res.status(201).json(toDto(created));
+    }),
+  );
+
+  router.post(
+    '/v1/requests/:id/approve',
+    route(async (req, res) => {
+      const { credentials, email } = await guard(
+        req,
+        lookerRequestApprovePermission,
+      );
+      writable();
+      const id = requestId(req);
+      const body = approveRequestBodySchema.parse(req.body ?? {});
+      const r = await o.service.approve(id, email, body, {
+        isAdmin: await isAdmin(credentials),
+      });
+      res.json(toDto(r));
+    }),
+  );
+
+  router.post(
+    '/v1/requests/:id/reject',
+    route(async (req, res) => {
+      const { credentials, email } = await guard(
+        req,
+        lookerRequestApprovePermission,
+      );
+      writable();
+      const id = requestId(req);
+      const body = rejectRequestBodySchema.parse(req.body ?? {});
+      const r = await o.service.reject(id, email, body.reason, {
+        isAdmin: await isAdmin(credentials),
+      });
+      res.json(toDto(r));
+    }),
+  );
+
+  router.post(
+    '/v1/replacements',
+    route(async (req, res) => {
+      const { credentials, email } = await guard(
+        req,
+        lookerUserReplacePermission,
+      );
+      writable();
+      const body = replacementBodySchema.parse(req.body);
+      const r = await o.service.replace(email, body, {
+        isAdmin: await isAdmin(credentials),
+      });
+      res.status(201).json(toDto(r));
+    }),
+  );
+
+  const seatsWithGroups = async () => {
+    const [seats, groups] = await Promise.all([
+      o.store.listSeats({}),
+      o.store.listGroups({}),
+    ]);
+    return { seats, groups };
+  };
+
+  router.get(
+    '/v1/reporting/summary',
+    route(async (req, res) => {
+      await guard(req, lookerReportingReadPermission);
+      const { seats, groups } = await seatsWithGroups();
+      res.json(
+        summariseSeats(
+          seats.map(s => ({
+            groupId: s.groupId,
+            idleDays: s.idleDays ?? null,
+            status: s.status,
+          })),
+          groups,
+          o.config.tiers,
+        ),
+      );
+    }),
+  );
+
+  router.get(
+    '/v1/reporting/export.csv',
+    route(async (req, res) => {
+      await guard(req, lookerReportingReadPermission);
+      const q = exportQuerySchema.parse(req.query);
+      const { seats, groups } = await seatsWithGroups();
+      const byId = new Map(groups.map(g => [g.id, g]));
+      const rows = seats.map(s => {
+        const g = byId.get(s.groupId);
+        return {
+          env: g?.env,
+          domain: g?.domain,
+          costCenter: g?.costCenter,
+          groupEmail: g?.groupEmail,
+          tier: g?.roleTier,
+          userEmail: s.userEmail,
+          status: s.status,
+          provisionedAt: s.provisionedAt,
+          lastLoginAt: s.lastLoginAt,
+          idleDays: s.idleDays,
+          monthlyUnitCost: g ? unitCostOf(g.roleTier, o.config.tiers) : null,
+        };
+      });
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="looker-seats.csv"',
+      );
+      const keys = Object.keys(rows[0] ?? emptyCsvRow) as Array<
+        keyof (typeof rows)[number]
+      >;
+      toCsvStream(
+        rows,
+        keys.map(key => ({ key, header: key })),
+        { delimiter: q.delimiter ?? ',' },
+      ).pipe(res);
+    }),
+  );
+
+  router.get(
+    '/v1/drift',
+    route(async (req, res) => {
+      await guard(req, lookerAdminReadPermission);
+      const q = driftQuerySchema.parse(req.query);
+      res.json({ items: await o.store.listOpenFindings(q.env) });
+    }),
+  );
+
+  router.get(
+    '/v1/audit',
+    route(async (req, res) => {
+      await guard(req, lookerAdminReadPermission);
+      const q = auditQuerySchema.parse(req.query);
+      const page = await o.audit.list({
+        ...q,
+        from: q.from ? new Date(q.from) : undefined,
+        to: q.to ? new Date(q.to) : undefined,
+      });
+      res.json(page);
+    }),
+  );
+
+  router.post(
+    '/v1/admin/sync',
+    route(async (req, res) => {
+      const { email } = await guard(req, lookerAdminManagePermission);
+      writable();
+      const jobRunId = await o.store.startJobRun(SYNC_JOB, 'manual', email);
+      // Runs in the background ("Run now"); its outcome is in the job run.
+      void runSync(o, jobRunId);
+      res.status(202).json({ jobRunId });
+    }),
+  );
+
+  router.use(
+    (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+      const { status, body } = toErrorResponse(err);
+      if (status >= 500) {
+        o.logger.error(`REST v1 request failed: ${errorName(err)}`);
+      }
+      res.status(status).json(body);
+    },
+  );
+  return router;
+}
+
+/**
+ * The reconciliation run of LOT-002: retries the approved requests whose Cloud Identity write did not happen and
+ * promotes the waitlist of every tier, under the job's advisory lock (a second run while one is active is
+ * `skipped`). The Looker user and activity sync join it in LOT-003 (`looker-sync`, `looker-activity`).
+ */
+async function runSync(o: RouterOptions, jobRunId: string): Promise<void> {
+  try {
+    const result = await withAdvisoryLock(
+      o.knex,
+      `looker-core-admin:job:${SYNC_JOB}`,
+      async () => {
+        const retried = await o.service.retryApproved(`system:${SYNC_JOB}`);
+        let promoted = 0;
+        for (const tierId of Object.keys(o.config.tiers)) {
+          promoted += (
+            await o.service.promoteQueued(tierId, `system:${SYNC_JOB}`)
+          ).length;
+        }
+        return { retried: retried.length, promoted };
+      },
+    );
+    await o.store.finishJobRun(
+      jobRunId,
+      result.acquired ? 'succeeded' : 'skipped',
+      result.acquired ? result.result : { reason: 'another run is active' },
+    );
+  } catch (e) {
+    o.logger.error(`Job ${SYNC_JOB} ${jobRunId} failed: ${errorName(e)}`);
+    await o.store
+      .finishJobRun(jobRunId, 'failed', { error: errorName(e) })
+      .catch(() => undefined);
+  }
+}
+
+/** The API shape of a request (`accessRequestSchema`): the stored fields plus `decidedBy` and `reason`. */
+function toDto(r: StoredRequest) {
+  return {
+    ...r,
+    decidedBy: r.approverEmail ?? null,
+    reason: r.decisionReason ?? null,
+  };
+}
+
+function toErrorResponse(err: unknown): { status: number; body: unknown } {
+  if (err instanceof HttpError) {
+    return { status: err.status, body: errorBody(err.code, err.message) };
+  }
+  if (err instanceof AccessError) {
+    return { status: err.status, body: errorBody(err.code, err.message) };
+  }
+  if (err instanceof z.ZodError) {
+    return {
+      status: 400,
+      body: errorBody(
+        'INVALID_REQUEST',
+        'Invalid request',
+        zodErrorDetails(err),
+      ),
+    };
+  }
+  if (err instanceof ConflictError) {
+    return { status: 409, body: errorBody('CONFLICT', err.message) };
+  }
+  const name = errorName(err);
+  if (name === 'AuthenticationError') {
+    return {
+      status: 401,
+      body: errorBody('UNAUTHENTICATED', 'Sign-in required'),
+    };
+  }
+  if (name === 'NotAllowedError') {
+    return { status: 403, body: errorBody('FORBIDDEN', 'Not allowed') };
+  }
+  // express.json(): malformed or too large body (https://expressjs.com/en/api.html#express.json).
+  const status = (err as { status?: unknown })?.status;
+  if (typeof status === 'number' && status >= 400 && status < 500) {
+    return {
+      status,
+      body: errorBody('INVALID_REQUEST', 'Malformed request body'),
+    };
+  }
+  return {
+    status: 500,
+    body: errorBody('INTERNAL', 'Internal error'),
+  };
+}
+
+/** The class name of an error, never its message (it may carry an upstream payload). */
+function errorName(e: unknown): string {
+  return e instanceof Error ? e.name : 'unknown error';
+}
