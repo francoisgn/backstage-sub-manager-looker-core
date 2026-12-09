@@ -20,7 +20,7 @@ Skills: `/intent`, `/lot-start`, `/lot-finish`, `/local-check`, `/review-round`,
 ## The project
 Apache-2.0 Backstage plugin to govern Looker (Google Cloud core) access and licences: Scaffolder self-service, Google
 Groups as the access control plane, seat caps and FIFO waitlist, inactivity reclamation, drift, FinOps. Suite contract:
-[SUITE.md](https://github.com/gcp-backstage-plugins/backstage-gcp-core/blob/claude/idp-backstage-migration-vguvf7/docs/suite/SUITE.md). Four packages (ADR 0001, yarn workspace `plugins/*`, scope `@gcp-backstage`):
+[SUITE.md](https://github.com/gcp-backstage-plugins/backstage-gcp-core/blob/HEAD/docs/suite/SUITE.md). Four packages (ADR 0001, yarn workspace `plugins/*`, scope `@gcp-backstage`):
 `plugins/looker-core-admin` (frontend, new frontend system + legacy export), `plugins/looker-core-admin-backend` (New
 Backend System, REST `/api/looker-core-admin/v1`, PostgreSQL, Looker API 4.0 client, jobs),
 `plugins/looker-core-admin-common` (isomorphic contracts, permissions, pure engines) and

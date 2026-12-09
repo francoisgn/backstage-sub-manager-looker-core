@@ -108,7 +108,7 @@ summary lists them.
 
 ## Working in a fork
 
-Changed the plugin, a template or the playbook in your fork? Report it **upstream first** ([SUITE.md §7](https://github.com/gcp-backstage-plugins/backstage-gcp-core/blob/claude/idp-backstage-migration-vguvf7/docs/suite/SUITE.md)): open a **Fork change** issue here with the
+Changed the plugin, a template or the playbook in your fork? Report it **upstream first** ([SUITE.md §7](https://github.com/gcp-backstage-plugins/backstage-gcp-core/blob/HEAD/docs/suite/SUITE.md)): open a **Fork change** issue here with the
 intent, the change and the failure it answers, even if you do not plan a PR: it is triaged here and may be
 backported. Coding agents in a fork do it for you, with your OK: see [AGENTS.md](AGENTS.md) › Working in a fork. The
 maintainer finds them with `is:issue is:open "Fork change:" in:title`.
