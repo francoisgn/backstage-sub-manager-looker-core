@@ -91,6 +91,9 @@ type Locked = { tx: LookerStore; group: ManagedGroup; tier: TierPolicy };
  * `retryApproved()` re-validates and finishes it. A replacement completes in two steps: the incoming user is seated,
  * then the outgoing user's removal is an approved `revoke` request of its own, retried until it is written; if the
  * outgoing user's seat was freed during the incoming `add`, the replacement is rejected and the `add` undone instead.
+ * A removal Cloud Identity refuses for good (`INVALID_REQUEST`) is never retried: that `revoke` (the outgoing user's
+ * removal or the undo of an `add`) ends `failed` and releases its seat like any refused revoke; the replacement keeps
+ * its own outcome, and no `looker.replacement.remove_failed` or `undo_failed` row is written (nothing is retried).
  *
  * @public
  */
@@ -723,9 +726,11 @@ export class AccessService {
 
   /**
    * Closes an approved request whose Cloud Identity write was refused for good (`TARGET_REFUSED`), audits it once,
-   * logs it, and gives any seat freed to the head of the queue (spec §3.4). A grant or replacement frees the seat it
-   * reserved; a revoke frees none: the account is still in the group and keeps its seat until removed by hand. A
-   * request that already left `approved` meanwhile is left as it is, with nothing logged or audited.
+   * logs it, and gives the seat freed to the head of the queue in the same transaction (spec §3.4). A grant or
+   * replacement frees the seat it reserved. A revoke releases the seat it targeted too (operator decision of
+   * 2026-12-09, `docs/DECISIONS.md` › `looker.email-format`), although the account may still be in the group: the
+   * warning says to remove it by hand, and the seat count does not match the group until then. A request that already
+   * left `approved` meanwhile is left as it is, with nothing logged or audited.
    */
   private async failBySystem(
     request: StoredRequest,
@@ -737,6 +742,11 @@ export class AccessService {
         const r = await tx.getRequest(request.id);
         if (r?.status !== 'approved')
           return { done: r ?? request, promoted: [], changed: false };
+        if (r.requestType === 'revoke') {
+          const seat = await tx.getSeat(r.groupId, r.targetEmail);
+          if (seat)
+            await tx.updateMembership(seat.id, { status: 'reclaimed' });
+        }
         const failed = await tx.transitionRequest(r.id, ['approved'], {
           status: 'failed',
           decisionReason: 'TARGET_REFUSED',
@@ -762,7 +772,7 @@ export class AccessService {
           request.requestType
         } for good (INVALID_REQUEST); request failed, ${
           request.requestType === 'revoke'
-            ? 'the account stays in the group: remove it by hand'
+            ? 'seat released; the account may still be in the group: remove it by hand'
             : 'seat released'
         }`,
       );

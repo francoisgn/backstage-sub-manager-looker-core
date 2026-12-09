@@ -69,9 +69,12 @@ Status: **pre-alpha**. The packages are not published yet; phases 4 to 6 become 
   (the client puts the address in a CEL string); any other value stops the backend at start. The API refuses a
   request target in another format with `400 INVALID_REQUEST`. A Cloud Identity write that gcp-core still refuses for
   good (`INVALID_REQUEST`, e.g. an address stored before the stricter format) ends the request as `failed` (reason
-  `TARGET_REFUSED`, audited once as `looker.request.fail`, logged as a warning) instead of retrying it for ever. A
-  refused add releases the seat it reserved to the queue; a refused removal (revoke) leaves the account in the group
-  and its seat held: remove the member from the group by hand.
+  `TARGET_REFUSED`, audited once as `looker.request.fail`, logged as a warning) instead of retrying it for ever, and
+  releases its seat to the head of the queue in the same transaction. A refused add releases the seat it reserved. A
+  refused removal (revoke) releases the seat too, but the account may still be in the group: remove the member from
+  the group by hand (the warning names the request); until then the seat count no longer matches the group. In a
+  replacement, a refused removal of the outgoing user (or a refused undo of the incoming `add`) ends that removal
+  request the same way; the replacement keeps its own outcome.
 - Tiers: the example ships the three official user types; Conversational Analytics is not one, so a
   `conversational_analytics` tier, if you want it, is your own tier with `licenceTier` set to the licence it counts
   against.

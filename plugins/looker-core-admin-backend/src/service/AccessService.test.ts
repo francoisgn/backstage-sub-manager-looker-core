@@ -535,13 +535,20 @@ describe.each(databases.eachSupportedId())(
       expect((await h.store.getRequest(q.id))!.status).toBe('provisioned');
     });
 
-    it('fails a removal Cloud Identity refuses for good (INVALID_REQUEST): logged, audited once, never retried', async () => {
+    it('fails a removal Cloud Identity refuses for good (INVALID_REQUEST): seat released to the queue, logged, audited once, never retried', async () => {
       // A seat stored before the stricter format: its revoke must not stay approved and be retried for ever.
+      // Operator decision of 2026-12-09: the seat is released (queue promoted) even though the account may still be
+      // in the group; the warning says to remove it by hand.
       const h = await setup();
       await h.service.createRequest(
         'user-001@example.com',
         grant('user-001@example.com'),
       );
+      const q = await h.service.createRequest(
+        'user-002@example.com',
+        grant('user-002@example.com'),
+      );
+      expect(q.status).toBe('queued');
       const remove = jest
         .spyOn(h.groups, 'removeMember')
         .mockRejectedValue(
@@ -555,18 +562,28 @@ describe.each(databases.eachSupportedId())(
       expect(await h.service.retryApproved()).toEqual([]);
       expect(await h.service.retryApproved()).toEqual([]);
       expect(remove).toHaveBeenCalledTimes(1);
-      // The account is still in the group: its seat stays held until removed by hand.
+      // The seat is released and the head of the queue takes it, in the same pass.
       expect(
-        (await h.store.getSeat(VIEW, 'user-001@example.com'))?.status,
-      ).toBe('active');
+        await h.store.getSeat(VIEW, 'user-001@example.com'),
+      ).toBeUndefined();
+      expect((await h.store.getRequest(q.id))!.status).toBe('provisioned');
+      // The account the removal could not reach is still in the group: the seat count no longer matches it.
+      expect(h.members('looker-alpha-viewers@example.com')).toEqual([
+        'user-001@example.com',
+        'user-002@example.com',
+      ]);
       expect(
         (await h.requestAudit()).filter(a => a[0] === 'looker.request.fail'),
       ).toEqual([['looker.request.fail', 'user-001@example.com', 'failed']]);
-      expect(h.logger.warn).toHaveBeenCalledWith(
-        expect.stringMatching(
-          new RegExp(`Request ${r.id}: .*refused the revoke for good`),
+      expect(
+        h.logger.warn.mock.calls.filter(c =>
+          String(c[0]).includes('refused the revoke for good'),
         ),
-      );
+      ).toEqual([
+        [
+          `Request ${r.id}: Cloud Identity refused the revoke for good (INVALID_REQUEST); request failed, seat released; the account may still be in the group: remove it by hand`,
+        ],
+      ]);
     });
 
     it('logs a refused write as failed only when it moved the request to failed', async () => {
@@ -948,6 +965,42 @@ describe.each(databases.eachSupportedId())(
         expect(
           await h.store.getSeat(VIEW, 'user-001@example.com'),
         ).toBeUndefined();
+      });
+
+      it('ends a replacement whose outgoing removal is refused for good: replacement provisioned, removal failed, outgoing seat released', async () => {
+        const h = await withMember();
+        const remove = jest
+          .spyOn(h.groups, 'removeMember')
+          .mockRejectedValue(
+            new GcpCoreError('INVALID_REQUEST', 'not a valid e-mail address'),
+          );
+        const r = await h.service.replace(manager, body, ctx);
+        expect(r.status).toBe('provisioned');
+        const removal = (
+          await h.store.listRequests({ targetEmail: 'user-001@example.com' })
+        ).find(x => x.requestType === 'revoke');
+        expect([removal?.status, removal?.decisionReason]).toEqual([
+          'failed',
+          'TARGET_REFUSED',
+        ]);
+        expect(await h.service.retryApproved()).toEqual([]);
+        expect(remove).toHaveBeenCalledTimes(1);
+        // Terminal, not "retried until written": no remove_failed flag.
+        expect(
+          await knex(LOOKER_TABLES.audit).where(
+            'action',
+            'looker.replacement.remove_failed',
+          ),
+        ).toEqual([]);
+        expect(
+          await h.store.getSeat(VIEW, 'user-001@example.com'),
+        ).toBeUndefined();
+        expect(
+          await h.store.getSeat(VIEW, 'user-002@example.com'),
+        ).toBeDefined();
+        expect(h.logger.warn).toHaveBeenCalledWith(
+          `Request ${removal!.id}: Cloud Identity refused the revoke for good (INVALID_REQUEST); request failed, seat released; the account may still be in the group: remove it by hand`,
+        );
       });
 
       it('accepts the same replacement once', async () => {
