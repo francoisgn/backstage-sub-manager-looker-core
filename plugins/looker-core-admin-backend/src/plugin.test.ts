@@ -108,7 +108,10 @@ describe('lookerCoreAdminPlugin', () => {
   describe.each(databases.eachSupportedId())(
     'configured, on %p',
     databaseId => {
-      async function start(prepare?: (knex: any) => Promise<void>) {
+      async function start(
+        prepare?: (knex: any) => Promise<void>,
+        entities: any[] = [userEntity],
+      ) {
         const knex = await databases.init(databaseId);
         await prepare?.(knex);
         const logger = mockServices.logger.mock();
@@ -117,7 +120,7 @@ describe('lookerCoreAdminPlugin', () => {
             lookerCoreAdminPlugin,
             logger.factory,
             mockServices.database.factory({ knex }),
-            catalogServiceMock.factory({ entities: [userEntity] }),
+            catalogServiceMock.factory({ entities }),
             mockServices.rootConfig.factory({
               data: { lookerCoreAdmin: validSection },
             }),
@@ -163,6 +166,28 @@ describe('lookerCoreAdminPlugin', () => {
             justification: 'Dashboards',
           });
         expect([res.status, res.body.status]).toEqual([201, 'approved']);
+      });
+
+      it('refuses a catalog e-mail outside the suite format and logs the address once, from the identity resolver', async () => {
+        const { server, logger } = await start(undefined, [
+          {
+            ...userEntity,
+            spec: { profile: { email: 'x-@example.com' }, memberOf: [] },
+          },
+        ]);
+        for (let i = 0; i < 2; i++) {
+          const res = await request(server)
+            .get('/api/looker-core-admin/v1/me')
+            .set(asUser);
+          expect(res.status).toBe(401);
+        }
+        const refused = logger.warn.mock.calls.filter(([message]) =>
+          String(message).includes(
+            "an e-mail outside the suite's e-mail format was ignored",
+          ),
+        );
+        expect(refused).toHaveLength(1);
+        expect(refused[0][1]).toMatchObject({ source: 'identity' });
       });
 
       it('answers 401 without credentials on every route but health', async () => {
