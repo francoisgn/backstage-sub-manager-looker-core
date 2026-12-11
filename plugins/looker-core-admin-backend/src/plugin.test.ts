@@ -180,6 +180,7 @@ describe('lookerCoreAdminPlugin', () => {
             .get('/api/looker-core-admin/v1/me')
             .set(asUser);
           expect(res.status).toBe(401);
+          expect(res.body.error.code).toBe('UNAUTHENTICATED');
         }
         const refused = logger.warn.mock.calls.filter(([message]) =>
           String(message).includes(
