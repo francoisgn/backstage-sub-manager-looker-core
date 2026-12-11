@@ -292,6 +292,25 @@ describe.each(databases.eachSupportedId())(
       ]);
     });
 
+    it('stamps queuedAt when a request is queued at creation (#42)', async () => {
+      const h = await setup();
+      await h.service.createRequest(
+        'user-001@example.com',
+        grant('user-001@example.com'),
+      );
+      const q = await h.service.createRequest(
+        'user-002@example.com',
+        grant('user-002@example.com'),
+      );
+      expect(q.status).toBe('queued');
+      const stored = await h.store.getRequest(q.id);
+      // The entry time is the creation time itself, not a fallback read from `created_at`.
+      expect(stored!.queuedAt).toBeDefined();
+      expect(stored!.queuedAt).toBe(stored!.createdAt);
+      const raw = await knex(LOOKER_TABLES.requests).where({ id: q.id }).first();
+      expect(raw.queued_at).not.toBeNull();
+    });
+
     it('gives a freed seat to the head of the queue before a new request', async () => {
       const h = await setup();
       await h.service.createRequest(
