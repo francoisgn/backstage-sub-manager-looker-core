@@ -131,6 +131,7 @@ export const lookerCoreAdminPlugin = createBackendPlugin({
           userInfo: deps.userInfo,
           catalog: deps.catalog,
           auth: deps.auth,
+          logger,
         });
         httpRouter.use(
           await createRouter({

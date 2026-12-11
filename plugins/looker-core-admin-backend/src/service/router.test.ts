@@ -1,3 +1,4 @@
+import { GcpCoreError } from '@gcp-backstage/backstage-plugin-gcp-core-common';
 import {
   mockCredentials,
   mockServices,
@@ -101,7 +102,11 @@ describe.each(databases.eachSupportedId())('REST v1 on %p', databaseId => {
   });
 
   async function setup(
-    opts: { allowed?: string[]; health?: 'ok' | 'degraded' } = {},
+    opts: {
+      allowed?: string[];
+      health?: 'ok' | 'degraded';
+      identityError?: Error;
+    } = {},
   ) {
     for (const t of [
       LOOKER_TABLES.memberships,
@@ -151,8 +156,10 @@ describe.each(databases.eachSupportedId())('REST v1 on %p', databaseId => {
       permissions,
       identity: {
         // user:default/user-001 -> user-001@example.com
-        emailOf: async c =>
-          `${c.principal.userEntityRef.split('/')[1]}@example.com`,
+        emailOf: async c => {
+          if (opts.identityError) throw opts.identityError;
+          return `${c.principal.userEntityRef.split('/')[1]}@example.com`;
+        },
       },
       logger,
       config: cfg,
@@ -321,6 +328,28 @@ describe.each(databases.eachSupportedId())('REST v1 on %p', databaseId => {
     expect(res.status).toBe(400);
     envelope(res.body);
   });
+
+  it.each([
+    ['UNAUTHENTICATED', 401],
+    ['FORBIDDEN', 403],
+    ['NOT_FOUND', 404],
+    ['UPSTREAM_ERROR', 502],
+    ['UPSTREAM_UNAVAILABLE', 503],
+  ] as const)(
+    'keeps the suite code and status of a gcp-core error (%s, %i)',
+    async (code, status) => {
+      const h = await setup({
+        identityError: new GcpCoreError(code, 'identity refused'),
+      });
+      const res = await request(h.app)
+        .get('/api/looker-core-admin/v1/me')
+        .set(as('user-001'));
+      expect(res.status).toBe(status);
+      envelope(res.body);
+      expect(res.body.error.code).toBe(code);
+      expect(res.body.error.message).toBe('identity refused');
+    },
+  );
 
   it('maps the policy refusals to the envelope (409, 404)', async () => {
     const h = await setup();

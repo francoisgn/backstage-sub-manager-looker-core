@@ -10,6 +10,10 @@ import {
   type BasicPermission,
 } from '@backstage/plugin-permission-common';
 import {
+  isGcpCoreError,
+  toErrorBody,
+} from '@gcp-backstage/backstage-plugin-gcp-core-common';
+import {
   toCsvStream,
   withAdvisoryLock,
 } from '@gcp-backstage/backstage-plugin-gcp-core-node';
@@ -479,6 +483,10 @@ function toErrorResponse(err: unknown): { status: number; body: unknown } {
   }
   if (name === 'NotAllowedError') {
     return { status: 403, body: errorBody('FORBIDDEN', 'Not allowed') };
+  }
+  // A suite error (identity, directory, Google client) keeps its own code, status and redacted envelope (SUITE.md §5).
+  if (isGcpCoreError(err)) {
+    return { status: err.status, body: toErrorBody(err) };
   }
   // express.json(): malformed or too large body (https://expressjs.com/en/api.html#express.json).
   const status = (err as { status?: unknown })?.status;
